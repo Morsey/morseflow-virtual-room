@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection` and `control-panel` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel` and `room-monitor` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -31,22 +31,16 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
 - Control panel (spec 9.1), a web page that drives the virtual room. With the launcher running, start `python -m panel` and open `http://127.0.0.1:8765` (options: `--port`, `--web-port`, `--firmware`). It has every input except raw pin levels, all the faults, and the launcher controls.
+- Room monitor (spec 9.4), view only: `python -m monitor`, or `--profile real` (tries `cmcm.local`, then `cmcm`), then open `http://127.0.0.1:8766`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. It has no way to publish.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `room-monitor`, not pushed or merged. It adds a view-only room monitor (spec 9.4):
+Nothing.
 
-```
-python -m monitor
-python -m monitor --profile real
-```
+All 590 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker.
 
-Then open `http://127.0.0.1:8766`. The `real` profile tries `cmcm.local`, then `cmcm`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. It has no way to publish.
-
-All 590 tests passed on `room-monitor`. The page was checked by hand in a browser against a temporary local broker, and the monitor was run against the Mosquitto on this Mac.
-
-**It has never connected to the real broker.** Nothing has been tested against real hardware.
+**The monitor has never connected to the real broker.** Nothing has been tested against real hardware.
 
 Not yet built:
 
