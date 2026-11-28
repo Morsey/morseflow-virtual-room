@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands` and `monitor-page` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch` and `drift-check` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -31,27 +31,21 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
 - Control panel (spec 9.1), a web page that drives the virtual room. With the launcher running, start `python -m panel` and open `http://127.0.0.1:8765` (options: `--port`, `--web-port`, `--firmware`). It has every input except raw pin levels, all the faults, and the launcher controls.
-- Room monitor (spec 9.4): `python -m monitor`, or `--profile real` (tries `cmcm.local`, then `cmcm`), then open `http://127.0.0.1:8766`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. Its page shows one tile per prop, hiding unconfigured ports. It can send output commands once armed (off at startup; disarms after 5 minutes without a command, or if the broker is lost).
+- Room monitor (spec 9.4): `python -m monitor`, or `--profile real` (tries `cmcm.local`, then `cmcm`), then open `http://127.0.0.1:8766`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. Its page shows one tile per prop, hiding unconfigured ports, and has a Virtual / Real switch: switching disarms and clears the page, and `--profile` sets just the starting room. It can send output commands once armed (off at startup; disarms after 5 minutes without a command, or if the broker is lost).
+- Drift check (spec 10), with `exclusions.yaml`. After refreshing the firmware, run:
+  ```
+  python -m drift
+  ```
+  If it reports drift, paste the report to Claude. Once support is added and tested, record the new firmware with `python -m drift --accept`. One test also fails while the firmware has drifted. The record is `drift/supported.json`, made from firmware `12f8244`. The check needs PyYAML (`requirements.txt`).
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Two branches, neither pushed nor merged:
+Nothing.
 
-| Branch | Covers |
-|---|---|
-| `monitor-switch` (`714bb99`) | a Virtual / Real switch on the room monitor's page. Switching disarms, disconnects, clears the boards and event log, then connects to the other broker. Commands and arming are refused from a page still showing the other room. The login is offered only to the real broker. `--profile` sets just the starting room. |
-| `drift-check`, based on `monitor-switch` | the drift check (spec 10), with `exclusions.yaml` |
+All 733 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
 
-After refreshing the firmware, run:
-
-```
-python -m drift
-```
-
-If it reports drift, paste the report to Claude. Once support is added and tested, record the new firmware with `python -m drift --accept`. One test also fails while the firmware has drifted. The record is `drift/supported.json`, made from firmware `12f8244`. The check needs PyYAML (`requirements.txt`).
-
-All 733 tests passed on `drift-check`. The room switch was tried in a browser with both profiles pointed at this Mac, so it has not been switched to the real broker here.
+One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
 Nothing else from the spec is waiting to be built.
 
