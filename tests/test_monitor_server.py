@@ -11,7 +11,7 @@ import types
 
 import pytest
 
-from monitor.__main__ import expected_boards, parse_args
+from monitor.__main__ import connection_maker, expected_boards, parse_args
 from monitor.commands import Commander
 from monitor.model import Model
 from monitor.server import Monitor, make_server
@@ -21,15 +21,27 @@ from test_launcher_end_to_end import MOSQUITTO, PUB, REPO, find
 @pytest.fixture
 def web():
     model = Model("prodigy", "cmcm", ["mb-001"])
-    connection = types.SimpleNamespace(host="localhost", error=None)
     published = []
     client = types.SimpleNamespace(
         is_connected=lambda: True,
         publish=lambda *args, **kwargs: published.append(args)
         or types.SimpleNamespace(rc=0),
     )
-    commander = Commander(model, client, "virtual", "prodigy", "cmcm")
-    server = make_server(Monitor(model, connection, commander, "virtual"), 0)
+    commander = Commander(model, None, "virtual", "prodigy", "cmcm")
+    made = []
+
+    def connect(profile):
+        """A stand-in connection: nothing touches the network."""
+        link = types.SimpleNamespace(
+            profile=profile, client=client, error=None, started=0, stopped=0,
+            host="localhost" if profile == "virtual" else "cmcm.local",
+        )
+        link.start = lambda: setattr(link, "started", link.started + 1)
+        link.stop = lambda: setattr(link, "stopped", link.stopped + 1)
+        made.append(link)
+        return link
+
+    server = make_server(Monitor(model, connect, commander, "virtual"), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
 
@@ -44,7 +56,7 @@ def web():
         return response.status, json.loads(response.read())
 
     yield types.SimpleNamespace(request=request, server=server, model=model,
-                                post=post, published=published)
+                                post=post, published=published, made=made)
     server.shutdown()
     server.server_close()
 
@@ -75,14 +87,16 @@ def ready(web):
     web.model.on_message(root + "/state", b'{"state": {"ports": {}}}', False)
 
 
-RELAY = {"board": "mb-001", "action": "relay", "values": {"enabled": True}}
+RELAY = {"board": "mb-001", "action": "relay", "values": {"enabled": True},
+         "profile": "virtual"}
+ARM = {"armed": True, "profile": "virtual"}
 
 
 def test_a_command_needs_arming_first(web):
     ready(web)
     status, reply = web.post("/api/command", RELAY)
     assert status == 400 and "not armed" in reply["error"]
-    status, reply = web.post("/api/arm", {"armed": True})
+    status, reply = web.post("/api/arm", ARM)
     assert status == 200 and reply["armed_seconds"] > 290
     status, reply = web.post("/api/command", RELAY)
     assert status == 200
@@ -94,8 +108,8 @@ def test_a_command_needs_arming_first(web):
 
 def test_confirmation_is_asked_for(web):
     ready(web)
-    web.post("/api/arm", {"armed": True})
-    command = {"board": "mb-001", "action": "status", "values": {}}
+    web.post("/api/arm", ARM)
+    command = dict(RELAY, action="status", values={})
     status, reply = web.post("/api/command", command)
     assert status == 409 and "drop its connection" in reply["confirm"]
     assert web.post("/api/command", dict(command, confirmed="yes"))[0] == 409
@@ -113,7 +127,7 @@ def test_confirmation_is_asked_for(web):
 )
 def test_other_pages_cannot_arm_or_command(web, headers, status):
     ready(web)
-    response = web.request("POST", "/api/arm", headers, '{"armed": true}')
+    response = web.request("POST", "/api/arm", headers, json.dumps(ARM))
     assert response.status == status
     assert web.server.monitor.commander.armed_seconds() is None
 
@@ -155,6 +169,77 @@ def test_whole_log(web):
                          b'{"event": "rfid", "data": {}}', False)
     body = json.loads(web.request("GET", "/api/log").read())
     assert body["events"][0]["event"] == "rfid"
+
+
+def test_switching_rooms_starts_afresh_and_disarmed(web):
+    ready(web)
+    web.model.on_message("morseflow/prodigy/cmcm/mb-005/event",
+                         b'{"event": "rfid", "data": {}}', False)
+    web.post("/api/arm", ARM)
+    first = web.made[0]
+    assert web.post("/api/profile", {"profile": "real"}) == (200, {"profile": "real"})
+    assert (first.stopped, web.made[1].started) == (1, 1)
+    data = web.server.monitor.snapshot()
+    assert (data["profile"], data["host"]) == ("real", "cmcm.local")
+    assert data["armed_seconds"] is None and data["events"] == []
+    assert list(data["boards"]) == ["mb-001"]  # the unlisted board is gone
+    assert data["boards"]["mb-001"]["health"] == "never heard from"
+    assert web.server.monitor.commander.profile == "real"
+    web.post("/api/profile", {"profile": "virtual"})
+    assert [link.profile for link in web.made] == ["virtual", "real", "virtual"]
+
+
+def test_switching_to_the_same_room_changes_nothing(web):
+    ready(web)
+    web.post("/api/arm", ARM)
+    assert web.post("/api/profile", {"profile": "virtual"})[0] == 200
+    assert len(web.made) == 1 and web.made[0].stopped == 0
+    assert web.server.monitor.commander.armed_seconds() is not None
+
+
+@pytest.mark.parametrize("body", [{}, {"profile": "cmcm.local"}, {"profile": 5},
+                                  {"profile": ["real"]}])
+def test_only_known_rooms(web, body):
+    try:
+        status, _ = web.post("/api/profile", body)
+    except OSError:
+        pytest.fail("the server dropped the request")
+    assert status == 400 and len(web.made) == 1
+
+
+def test_arming_the_real_room_still_needs_confirming(web):
+    web.post("/api/profile", {"profile": "real"})
+    ready(web)
+    arm = {"armed": True, "profile": "real"}
+    status, reply = web.post("/api/arm", arm)
+    assert status == 409 and "REAL ROOM" in reply["confirm"]
+    assert web.post("/api/arm", dict(arm, confirmed=True))[0] == 200
+
+
+@pytest.mark.parametrize("stale", ["virtual", None])
+def test_a_page_showing_the_other_room_cannot_act(web, stale):
+    web.post("/api/profile", {"profile": "real"})
+    ready(web)
+    web.post("/api/arm", {"armed": True, "profile": "real", "confirmed": True})
+    command = dict(RELAY, profile=stale, confirmed=True)
+    status, reply = web.post("/api/command", command)
+    assert status == 400 and "showing the real room" in reply["error"]
+    assert web.published == []
+    status, _ = web.post("/api/arm", {"armed": True, "profile": stale,
+                                      "confirmed": True})
+    assert status == 400
+    # Disarming is always allowed, whatever the page shows.
+    assert web.post("/api/arm", {"armed": False})[0] == 200
+
+
+def test_only_the_real_room_is_given_the_login(monkeypatch):
+    monkeypatch.setenv("MONITOR_MQTT_USERNAME", "u")
+    monkeypatch.setenv("MONITOR_MQTT_PASSWORD", "test-only")
+    connect = connection_maker(parse_args([]), Model("prodigy", "cmcm"))
+    # Made but never started, so nothing is connected to.
+    assert connect("virtual").client._username is None
+    assert connect("real").client._username == b"u"
+    assert connect("real").hosts == ["cmcm.local", "cmcm"]
 
 
 def test_defaults():
@@ -311,7 +396,7 @@ def test_commands_act_on_the_virtual_room(tmp_path):
         confirmed = values.pop("confirmed", False)
         status, reply = call("POST", "/api/command", {
             "board": board, "action": action, "values": values,
-            "confirmed": confirmed,
+            "confirmed": confirmed, "profile": "virtual",
         })
         assert status == 200, (action, reply)
         time.sleep(0.4)  # one at a time, as a person would (spec 4.4)
@@ -325,7 +410,7 @@ def test_commands_act_on_the_virtual_room(tmp_path):
     ids = [name.replace("_", "-") for name in boards]
     try:
         wait_for(lambda b: all(b[i]["health"] == "online" and b[i]["state"] for i in ids))
-        assert call("POST", "/api/arm", {"armed": True})[0] == 200
+        assert call("POST", "/api/arm", {"armed": True, "profile": "virtual"})[0] == 200
 
         command("mb-002", "led", knocker=1, pixel=[9, 8, 7])
         sees("mb-002", 1, lambda p: p["pixel"] == [9, 8, 7])

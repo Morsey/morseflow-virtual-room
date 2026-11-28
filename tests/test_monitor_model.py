@@ -178,3 +178,15 @@ def test_other_topics_do_nothing(model, topic):
     model.on_message(topic, b'{"status": "online"}', False)
     assert model.health("mb-001") == "never heard from"
     assert list(model.boards) == ["mb-001"]
+
+
+def test_reset_forgets_the_room(model):
+    online(model)
+    online(model, board="mb-005")
+    send(model, "mb-001/event", {"event": "rfid", "data": {}})
+    send(model, "mb-001/status", b"junk")
+    model.reset()
+    data = model.snapshot()
+    assert list(data["boards"]) == ["mb-001"]
+    assert data["boards"]["mb-001"]["health"] == "never heard from"
+    assert (data["events"], data["ignored"], data["connected"]) == ([], 0, False)

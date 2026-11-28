@@ -8,7 +8,13 @@
 </head>
 <body>
   <div class="top">
-    <div id="banner" class="banner" role="status">Connecting…</div>
+    <div id="banner" class="banner">
+      <div id="banner-text" role="status">Connecting…</div>
+      <div id="rooms" role="group" aria-label="Room to watch">
+        <button type="button" data-profile="virtual" aria-pressed="false">Virtual</button>
+        <button type="button" data-profile="real" aria-pressed="false">Real</button>
+      </div>
+    </div>
     <div id="armbar">
       <button id="arm" type="button" aria-pressed="false" disabled>Arm</button>
       <span id="armed-text">Disarmed</span>

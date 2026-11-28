@@ -36,18 +36,17 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
 
 ## In progress
 
-Nothing.
+Current branch: `monitor-switch`, not pushed or merged. It adds a Virtual / Real switch to the room monitor's page. Switching disarms, disconnects, clears the boards and event log, then connects to the other broker. Commands and arming are refused from a page still showing the other room. The login is offered only to the real broker. `--profile` now sets just the starting room.
 
-All 686 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker.
-
-One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
-
-**The monitor has never connected to the real broker in testing here.** Nothing has been tested against real hardware.
+All 697 tests passed. The switch was tried in a browser with both profiles pointed at this Mac, so it has not been switched to the real broker here.
 
 Not yet built:
 
-- by-room view and the `room` and `position` fields (spec 9.4)
 - `exclusions.yaml` and the drift check (spec 10)
+
+Parked:
+
+- by-room view and the `room` and `position` fields (spec 9.4)
 
 ## Open questions
 
@@ -120,3 +119,5 @@ Agreed while building the shims:
 - Sequences and dial combinations are typed as JSON and checked before sending. Sequence steps with an explicit `pulses` list are not supported, nor are dial settings other than the combination.
 - The monitor page hides ports with nothing configured, judged from `state`: a plain output port with no `prop` or signal names. Ports used by the bookshelf or dial appear as those props.
 - Relay, switched 5V and status refresh sit in each board's header. The audio tile appears on boards that have props, since `state` does not say whether a board has a sound player.
+- The monitor's page can switch between the `virtual` and `real` profiles while running. It chooses a profile only, never a broker address.
+- The by-room view is parked.

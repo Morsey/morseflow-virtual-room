@@ -40,6 +40,12 @@ class Commander:
         self._armed_until = None  # off at startup
         self._lock = threading.RLock()
 
+    def use(self, client, profile):
+        """Send through another connection from now on. Always disarms."""
+        with self._lock:
+            self.disarm()
+            self.client, self.profile = client, profile
+
     # ---- arming
 
     def arm(self, confirmed=False):

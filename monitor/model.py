@@ -42,6 +42,18 @@ class Model:
         self._since = clock()
         self._lock = threading.Lock()
 
+    def reset(self):
+        """Forget everything heard, when the monitor moves to another room."""
+        with self._lock:
+            self.boards = {
+                board_id: Board(True)
+                for board_id, board in self.boards.items() if board.expected
+            }
+            self.events.clear()
+            self.ignored = 0
+            self.connected = False
+            self._since = self.clock()
+
     def set_connected(self, connected):
         with self._lock:
             self.connected = connected
