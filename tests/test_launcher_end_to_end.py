@@ -547,3 +547,77 @@ def test_network_and_sensor_faults(broker, tmp_path):
         subscriber.wait()
     text = (tmp_path / "launcher.log").read_text()
     assert "Traceback" not in text and "stopped unexpectedly" not in text
+
+
+def test_crash_and_power_faults(broker, tmp_path):
+    """Takes about a minute: it waits for the broker's real keepalive timeout."""
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_005", "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def received(topic):
+        lines = (line.partition(" ") for line in log.read_text().split("\n")[:-1])
+        return [json.loads(p) for t, _, p in lines if t == topic and p.startswith("{")]
+
+    def publish(topic, payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-t", topic,
+             "-m", json.dumps(payload)],
+            check=True,
+        )
+
+    def fault(mode, enabled):
+        publish(SIM + "/mb-005/fault/offline", {"mode": mode, "enabled": enabled})
+
+    def statuses():
+        found = received("morseflow/prodigy/cmcm/mb-005/status")
+        return [s["status"] for s in found]
+
+    def board():
+        found = received(SIM + "/_launcher/status")
+        return found[-1]["boards"]["mb-005"] if found else None
+
+    try:
+        # The firmware publishes "online" more than once as it starts.
+        wait_until(lambda: statuses() and statuses()[-1] == "online")
+        time.sleep(1)
+
+        fault("crash", True)
+        wait_until(lambda: statuses()[-1] == "offline", 5)  # Last Will at once
+        wait_until(lambda: board() == {"running": False, "fault": "crash"})
+        fault("crash", False)
+        wait_until(lambda: statuses()[-1] == "online" and board() == {"running": True})
+
+        time.sleep(1)  # let it finish connecting
+        seen = len(statuses())
+        began = time.monotonic()
+        fault("power", True)
+        wait_until(lambda: board() == {"running": True, "fault": "power"})
+        wait_until(lambda: "offline" in statuses()[seen:], 75)
+        # Keepalive 30 s: the broker waits about one and a half times that.
+        assert time.monotonic() - began > 15
+        fault("power", False)
+        wait_until(lambda: statuses()[-1] == "online", 30)  # reconnects itself
+
+        fault("power", True)
+        wait_until(lambda: board() == {"running": True, "fault": "power"})
+        launcher.send_signal(signal.SIGINT)  # exit while frozen
+        assert launcher.wait(timeout=10) == 0
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+    with pytest.raises(ProcessLookupError):
+        os.killpg(launcher.pid, 0)
+    text = (tmp_path / "launcher.log").read_text()
+    assert "Traceback" not in text and "stopped unexpectedly" not in text

@@ -29,13 +29,23 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
 
 ## In progress
 
-Nothing.
+Current branch: `fault-injection`, not pushed or merged. It adds fault injection (spec 9.2 and 9.3) on `morseflow-sim/prodigy/cmcm/<board>/fault/...`, in two commits:
 
-All 399 tests passed on the merged code, including end-to-end tests over a temporary local broker. Nothing has been tested against real hardware.
+- `network`, `tof/<port>`, `dial` and `stuck/<port>` (`799eed2`)
+- `offline`, with `"mode": "crash"` or `"power"`
+
+```
+mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-005/fault/offline -m '{"mode": "power", "enabled": true}'
+```
+
+A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
+
+All 455 tests passed on `fault-injection`, including a power fault waiting for the broker's real keepalive timeout. Each fault was also tried against the Mosquitto on this Mac, and retained messages were cleared afterwards. A frozen board showed `offline` after about 39 seconds.
+
+Nothing has been tested against real hardware.
 
 Not yet built:
 
-- fault injection (spec 9.2 and 9.3)
 - control panel and room monitor
 - `exclusions.yaml` and the drift check (spec 10)
 
@@ -47,9 +57,8 @@ Not yet built:
 - What does a real ToF sensor report with nothing in range? The virtual one uses 65535, as the spec says. A real board may not (unverified).
 - **`cmd/status` drops the MQTT connection (firmware, not listed in spec 4.4).** The command is handled while the socket is non-blocking, so the immediate status publish finds no acknowledgement and raises `expected puback`. The board disconnects cleanly (no Last Will) and reconnects. Seen with QoS 0 and 1 against a local broker; the reconnect took about 3 to 5 seconds. Not observed on real hardware. It affects the monitor's planned refresh command (spec 9.4). Parked like the other firmware problems: the virtual room reproduces it. Should it be added to spec 4.4?
 - Further `socket` assumptions, unverified on real hardware: a non-blocking read returns whatever part of the data has arrived.
-- How should the network fault (spec 9.3) behave? Closing the connection tells the broker at once, unlike a pulled cable.
 - Is timer lateness acceptable for the latch locks in practice? In the throwaway script, MB-003 pulses measured 25.2 to 26.4 ms against its 25 ms cap.
-- If the launcher itself is force-killed (`kill -9`), the board processes keep running and must be stopped separately, although the status is cleared.
+- If the launcher itself is force-killed (`kill -9`), the board processes keep running and must be stopped separately, although the status is cleared. A board frozen by a power fault stays frozen and must be killed.
 - If boards were ever split across sites or rooms, only the first room's status would be cleared after a force-kill (MQTT allows one Last Will).
 - Should `clear_state` and the status format be added to spec 9.3?
 - Nothing stops a second launcher starting the same boards; they would keep disconnecting each other.
@@ -70,7 +79,7 @@ Agreed while building the shims:
 - Malformed audio frames are recorded but not decoded, with no error.
 - NeoPixel colours are stored as the firmware writes them, so GRB strips stay reordered.
 - The socket shim refuses non-loopback addresses, as a second guard in addition to the launcher check in spec 2.1.
-- The socket shim will handle the network fault, designed and built with fault injection.
+- The socket shim handles the network fault: it drops the connection, so the Last Will appears at once, and refuses reconnection for `duration_ms` (default 10000, at most an hour). A pulled cable is imitated by the power fault.
 - Socket writes always send everything, even when non-blocking.
 - The launcher has no broker host option. The port and the firmware location can be set, defaulting to 1883 and `../MorseFlow`.
 - Each board's working directory is `run/<board_id>/`, ignored by git.
@@ -92,3 +101,8 @@ Agreed while building the shims:
 - **`in/dial` accepts an optional `direction` (`"cw"` or `"ccw"`), which spec 9.3 does not have.** Without it the combination cannot be solved by shortest-way turns to its targets. Directions follow the board's `clockwise_sign`; with none given the dial takes the shortest way, and `cw` for exactly 180 degrees.
 - Dial rates above 0 up to 1000 degrees per second are accepted. A new dial command replaces the current turn.
 - `view/inputs` shows the dial's current angle, updated about four times a second while it turns.
+- Ending a power fault resumes the board without rebooting it, as spec 2.2 says. Use `restart` for a real power cycle.
+- Inputs and board faults sent to a powered-off board are rejected.
+- Stop, restart or launcher exit ends a frozen board outright. A deliberate crash does not count as an unexpected stop.
+- Board faults appear under `"faults"` in `view/inputs`; crash and power appear in `_launcher/status` as `"fault"`.
+- Restarting a board clears its faults.

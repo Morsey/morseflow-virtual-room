@@ -52,6 +52,7 @@ class Supervisor:
         self._running = {}
         self._relays = {}
         self._exit_codes = {}  # only for boards that stopped unexpectedly
+        self._faults = {}  # "crash" or "power", set on purpose (spec 9.2)
         self._requests = queue.Queue()
 
     def run(self, labels):
@@ -97,6 +98,8 @@ class Supervisor:
             result[label] = {"running": label in self._running}
             if label in self._exit_codes:
                 result[label]["exit_code"] = self._exit_codes[label]
+            if label in self._faults:
+                result[label]["fault"] = self._faults[label]
         return result
 
     def start(self, label):
@@ -123,14 +126,17 @@ class Supervisor:
             link.started()
         self._relays[label] = _relay(label, self._running[label])
         self._exit_codes.pop(label, None)
+        self._faults.pop(label, None)
         self._publish_status()
 
     def stop(self, label):
         if label not in self._running:
             raise ControlError("{} is not running".format(label))
         process = self._running[label]
-        process.send_signal(signal.SIGINT)
-        _wait([process], STOP_TIMEOUT_S)
+        # A frozen board cannot respond to a polite request.
+        if self._faults.pop(label, None) != "power":
+            process.send_signal(signal.SIGINT)
+            _wait([process], STOP_TIMEOUT_S)
         if process.poll() is None:
             process.kill()
             process.wait()
@@ -142,6 +148,41 @@ class Supervisor:
         if label in self._running:
             self.stop(label)
         self.start(label)
+
+    def set_fault(self, label, mode, enabled):
+        """Crash or power fault on or off (spec 2.2 and 9.2).
+
+        "crash" kills the board, so the broker sends its Last Will at once.
+        "power" freezes it with its connection open, so the Last Will follows
+        only when the keepalive runs out.
+        """
+        if not enabled:
+            self._end_fault(label, mode)
+            return
+        if label not in self._running:
+            raise ControlError("{} is not running".format(label))
+        if self._faults.get(label) == mode:
+            raise ControlError("{} already has a {} fault".format(label, mode))
+        process = self._running[label]
+        self._faults[label] = mode
+        if mode == "power":
+            process.send_signal(signal.SIGSTOP)
+            self._publish_status()
+        else:
+            process.kill()
+            process.wait()
+            self._forget(label)  # on purpose, so not counted as a failure
+
+    def _end_fault(self, label, mode):
+        if self._faults.get(label) != mode:
+            raise ControlError("{} has no {} fault".format(label, mode))
+        if mode == "crash":
+            self.start(label)
+            return
+        # Carries on where it left off, as if a cable had been plugged back in.
+        self._running[label].send_signal(signal.SIGCONT)
+        del self._faults[label]
+        self._publish_status()
 
     def _forget(self, label):
         """Tidy up after a board process that has ended."""
@@ -157,6 +198,7 @@ class Supervisor:
             if code is not None:
                 self.any_failed = True
                 self._exit_codes[label] = code
+                self._faults.pop(label, None)
                 self._forget(label)
                 message = "{} stopped unexpectedly (exit code {})".format(label, code)
                 say("launcher", message)
@@ -167,6 +209,9 @@ class Supervisor:
 
     def _stop_all(self):
         say("launcher", "stopping {} board(s)".format(len(self._running)))
+        for label, process in self._running.items():
+            if self._faults.get(label) == "power":
+                process.kill()  # frozen, so it cannot stop by itself
         processes = list(self._running.values())
         _wait(processes, OWN_STOP_TIMEOUT_S)
         for process in processes:

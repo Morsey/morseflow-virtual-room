@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from virtualroom.launcher.control import Control, parse_command
@@ -23,6 +25,9 @@ class FakeSupervisor:
 
     def stop(self, board):
         raise ControlError("mb-001 is not running")
+
+    def set_fault(self, board, mode, enabled):
+        self.calls.append((mode, board, enabled))
 
 
 class FakeChannel:
@@ -152,3 +157,30 @@ def test_clear_state_only_for_known_boards(control, board):
 def test_clear_state_for_a_removed_board_is_rejected(control):
     send_and_run(control, '{"clear_state": "mb-001"}')  # no spec for it
     assert "no config" in control.channel.rejected[0]
+
+
+@pytest.mark.parametrize("mode", ["crash", "power"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_offline_fault_reaches_the_supervisor(control, mode, enabled):
+    text = json.dumps({"mode": mode, "enabled": enabled})
+    control.handle_offline("prodigy", "cmcm", "topic", "mb-001", text)
+    assert control.supervisor.calls == []  # waits for the supervisor's thread
+    for request in control.supervisor.requests:
+        request()
+    assert control.supervisor.calls == [(mode, "mb-001", enabled)]
+
+
+@pytest.mark.parametrize(
+    "board, text, reason",
+    [
+        ("mb-001", "junk", "not valid JSON"),
+        ("mb-001", '{"mode": "crash"}', "give"),
+        ("mb-001", '{"mode": "fire", "enabled": true}', "mode must be"),
+        ("mb-001", '{"mode": "crash", "enabled": 1}', "true or false"),
+        ("mb-099", '{"mode": "crash", "enabled": true}', "no board mb-099"),
+    ],
+)
+def test_bad_offline_faults_are_rejected(control, board, text, reason):
+    control.run_offline("prodigy", "cmcm", "topic", board, text)
+    assert control.supervisor.calls == []
+    assert reason in control.channel.rejected[0]

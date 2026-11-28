@@ -105,6 +105,25 @@ def test_fault_commands_are_passed_to_the_board(channel, suffix, kind, target):
     assert (channel.sent[0]["kind"], channel.sent[0]["target"]) == (kind, target)
 
 
+def test_offline_fault_is_handled_by_the_launcher(channel):
+    got = []
+    channel.on_offline = lambda *command: got.append(command)
+    topic = ROOT + "/mb-001/fault/offline"
+    channel.handle(topic, b"{}", False)
+    assert got == [("prodigy", "cmcm", topic, "mb-001", "{}")]
+    assert channel.sent == []
+    channel.handle(topic, b"{}", True)
+    assert len(got) == 1 and "retained" in log_entries(channel)[0]["reason"]
+
+
+@pytest.mark.parametrize("suffix", ["in/rfid/3", "fault/dial"])
+def test_commands_to_a_powered_off_board_are_rejected(channel, suffix):
+    channel.status_changed({"mb-001": {"running": True, "fault": "power"}})
+    channel.handle(ROOT + "/mb-001/" + suffix, b"{}", False)
+    assert channel.sent == []
+    assert "powered off" in log_entries(channel)[0]["reason"]
+
+
 def test_dial_command_has_no_number(channel):
     channel.handle(ROOT + "/mb-001/in/dial", b'{"angle_degrees": 90}', False)
     assert (channel.sent[0]["kind"], channel.sent[0]["target"]) == ("dial", "")

@@ -32,6 +32,8 @@ class SimChannel:
         )
         # Called with (site, room, topic, payload) for each _launcher command.
         self.on_command = lambda *command: None
+        # Called with (site, room, topic, board, payload) for fault/offline.
+        self.on_offline = lambda *command: None
         self.links = {}  # one per running board
         self._views = {}
         self._status = {}
@@ -131,6 +133,12 @@ class SimChannel:
                 self.reject(site, room, topic, "retained commands are not accepted")
             else:
                 self.on_command(site, room, topic, text)
+        elif parts[4:] == ["fault", "offline"]:
+            # Acts on the whole process, so the board cannot do it itself.
+            if retained:
+                self.reject(site, room, topic, "retained commands are not accepted")
+            else:
+                self.on_offline(site, room, topic, parts[3], text)
         elif len(parts) >= 6 and parts[4] in ("in", "fault"):
             reason = self._forward(parts, topic, text, retained)
             if reason:
@@ -146,6 +154,8 @@ class SimChannel:
         kind = parts[5] if parts[4] == "in" else "fault/" + parts[5]
         if len(parts) != (6 if kind in NO_TARGET else 7):
             return "unsupported topic"
+        if self._status.get(board, {}).get("fault") == "power":
+            return "board {} is powered off".format(board)
         command = {
             "kind": kind,
             "target": "".join(parts[6:]),  # some topics have none
