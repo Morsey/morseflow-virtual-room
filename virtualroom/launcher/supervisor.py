@@ -85,6 +85,11 @@ class Supervisor:
         """Ask for ``request()`` to be called on the run() thread."""
         self._requests.put(request)
 
+    def set_specs(self, specs):
+        """Replace the list of boards that can be started."""
+        self.specs = dict(specs)
+        self._publish_status()
+
     def status(self):
         """Every board that can be started, plus any still running."""
         result = {}

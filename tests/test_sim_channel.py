@@ -197,6 +197,23 @@ def test_stopping_clears_retained_messages_and_ignores_late_replies(channel):
     ]
 
 
+def test_reloading_adds_and_removes_boards_but_keeps_running_ones(channel):
+    channel.set_boards({"mb-002": ("prodigy", "cmcm")})  # mb-001 removed
+    assert set(channel.boards) == {"mb-001", "mb-002"}  # mb-001 still running
+    channel.board_stopped("mb-001")
+    channel.set_boards({"mb-002": ("prodigy", "cmcm")})
+    assert set(channel.boards) == {"mb-002"}
+
+
+def test_a_changed_room_applies_when_the_board_restarts(channel):
+    channel.set_boards({"mb-001": ("prodigy", "attic")})
+    assert channel.boards["mb-001"] == ("prodigy", "cmcm")
+    assert ("morseflow-sim/prodigy/cmcm/_launcher/cmd", 1) in channel.client.subscribed
+    channel.board_stopped("mb-001")
+    channel.new_link("mb-001")
+    assert channel.boards["mb-001"] == ("prodigy", "attic")
+
+
 # A stand-in board: answers one command, then ends.
 ECHO = """
 import json, os, sys

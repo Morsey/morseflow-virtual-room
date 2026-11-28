@@ -47,6 +47,13 @@ def board_specs(catalogue, firmware_dir, port):
     return specs
 
 
+def load_boards(firmware_dir, port, catalogue=None):
+    """(specs, rooms) for every board, re-reading the configs unless given."""
+    catalogue = catalogue or load_catalogue(firmware_dir, port)
+    rooms = {board: (site, room) for board, (_, site, room) in catalogue.items()}
+    return board_specs(catalogue, firmware_dir, port), rooms
+
+
 def main(argv=None):
     args = parse_args(argv)
     firmware_dir = args.firmware.resolve() / "firmware" / "morseboard"
@@ -70,10 +77,11 @@ def run_boards(catalogue, labels, firmware_dir, port):
     # Treat "kill" like Ctrl-C, so boards are not left running on their own.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    rooms = {board: (site, room) for board, (_, site, room) in catalogue.items()}
+    specs, rooms = load_boards(firmware_dir, port, catalogue)
     channel = SimChannel(rooms, port)
-    supervisor = Supervisor(board_specs(catalogue, firmware_dir, port), env, channel)
-    channel.on_command = Control(supervisor, channel).handle
+    supervisor = Supervisor(specs, env, channel)
+    reload = lambda: load_boards(firmware_dir, port)
+    channel.on_command = Control(supervisor, channel, reload).handle
     say("launcher", "starting {} board(s) on {}:{}".format(
         len(labels), BROKER_HOST, port))
     try:

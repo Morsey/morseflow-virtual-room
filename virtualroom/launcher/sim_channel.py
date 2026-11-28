@@ -22,7 +22,8 @@ LOOPBACK = "127.0.0.1"
 class SimChannel:
     def __init__(self, boards, port, client=None):
         """``boards`` maps each board ID that exists to its (site, room)."""
-        self.boards = boards
+        self.boards = dict(boards)
+        self._latest = dict(boards)  # as last read from the configs
         self.port = port
         self.client = client or mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
@@ -73,6 +74,9 @@ class SimChannel:
         """The pipes for a board process that is about to start."""
         link = BoardLink(lambda reply: self.on_reply(board, link, reply))
         with self._lock:
+            # A (re)started board uses its latest config, including its room.
+            if board in self._latest:
+                self.boards[board] = self._latest[board]
             self.links[board] = link
         return link
 
@@ -92,7 +96,22 @@ class SimChannel:
             self._status = status
             self._publish_status()
 
+    def set_boards(self, rooms):
+        """The configs have been re-read."""
+        with self._lock:
+            self._latest = dict(rooms)
+            # Running boards keep their topics until they are restarted.
+            running = {b: self.boards[b] for b in self.links}
+            self.boards = {**rooms, **running}
+            if self.client.is_connected():
+                self._subscribe()
+
+    def announce(self, site, room, message):
+        say("launcher", message)
+        self._publish_log(site, room, {"message": message})
+
     def log(self, board, message):
+        """A message about one board, for _launcher/log."""
         if board in self.boards:
             self._publish_log(*self.boards[board], {"message": message})
 
@@ -154,10 +173,13 @@ class SimChannel:
 
     # ---- publishing
 
-    def _on_connect(self, client, data, flags, reason_code, properties):
+    def _subscribe(self):
         for site, room in self._rooms():
-            client.subscribe("{}/{}/{}/+/in/#".format(SIM_ROOT, site, room), qos=1)
-            client.subscribe(self._launcher_topic(site, room, "cmd"), qos=1)
+            self.client.subscribe("{}/{}/{}/+/in/#".format(SIM_ROOT, site, room), qos=1)
+            self.client.subscribe(self._launcher_topic(site, room, "cmd"), qos=1)
+
+    def _on_connect(self, client, data, flags, reason_code, properties):
+        self._subscribe()
         # The broker may have restarted and forgotten the retained messages.
         with self._lock:
             for board in self._views:

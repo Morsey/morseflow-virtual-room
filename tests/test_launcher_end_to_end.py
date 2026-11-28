@@ -409,3 +409,75 @@ def test_boards_can_be_stopped_started_and_restarted(broker, tmp_path):
         os.killpg(launcher.pid, 0)
     text = (tmp_path / "launcher.log").read_text()
     assert "Traceback" not in text and "stopped unexpectedly" not in text
+
+
+def test_reload_configs_and_clear_saved_state(broker, tmp_path):
+    """Works on a copy of the firmware, with a made-up board, mb-999."""
+    source = FIRMWARE / "firmware" / "morseboard"
+    copy = tmp_path / "MorseFlow" / "firmware" / "morseboard"
+    shutil.copytree(source, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    work_dir = REPO / "run" / "mb-999"
+    assert not work_dir.exists(), "remove run/mb-999 before testing"
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_005", "--port",
+             str(broker), "--firmware", str(tmp_path / "MorseFlow")],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def latest(topic):
+        lines = (line.partition(" ") for line in log.read_text().split("\n")[:-1])
+        found = [p for t, _, p in lines if t == topic and p.startswith("{")]
+        return json.loads(found[-1]) if found else {}
+
+    def command(payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1",
+             "-t", SIM + "/_launcher/cmd", "-m", json.dumps(payload)],
+            check=True,
+        )
+
+    def boards():
+        return latest(SIM + "/_launcher/status").get("boards", {})
+
+    def logged():
+        return latest(SIM + "/_launcher/log")
+
+    try:
+        wait_until(lambda: boards().get("mb-005", {}).get("running"))
+        new_config = copy / "board_configs" / "mb_999.py"
+        new_config.write_text('BOARD_ID = "mb-005"\n')  # an ID already in use
+        command({"reload_configs": True})
+        wait_until(lambda: "more than one board" in logged().get("reason", ""))
+        assert "mb-999" not in boards()
+
+        new_config.write_text('BOARD_ID = "mb-999"\n')
+        command({"reload_configs": True})
+        wait_until(lambda: "mb-999" in boards())
+        assert boards()["mb-005"]["running"] is True  # left alone
+        command({"start": "mb-999"})
+        wait_until(lambda: latest("morseflow/prodigy/cmcm/mb-999/status")
+                   .get("status") == "online")
+
+        saved = work_dir / "doorknob_config.json"
+        saved.write_text("{}")
+        command({"clear_state": "mb-999"})
+        wait_until(lambda: "cleared saved state" in logged().get("message", ""))
+        assert not saved.exists()
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+        shutil.rmtree(work_dir, ignore_errors=True)
+    assert "Traceback" not in (tmp_path / "launcher.log").read_text()

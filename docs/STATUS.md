@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (`a90078c`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [4](https://github.com/Morsey/morseflow-virtual-room/pull/4)):
+Merged into `main` (`58c7b33`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5)):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -20,25 +20,28 @@ Merged into `main` (`a90078c`, pull requests [1](https://github.com/Morsey/morse
   mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-001/in/rfid/3 -m '{"state": "correct"}'
   ```
   The launcher needs the libraries in `requirements.txt`.
+- Animated doorknob dial (spec 7.2): `.../mb-006/in/dial` with `angle_degrees` and optional `rate_dps` and `direction`. To solve the combination, first turn away from the start (`ccw` to 330), then send each step with its direction.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `dial-animation`, pushed to GitHub and not yet merged. It adds the animated doorknob dial (spec 7.2 and 9.3):
+Current branch: `launcher-control`, not pushed or merged. It adds launcher control (spec 9.3), in two commits:
+
+- start, stop and restart boards, and a retained status (`df528e7`)
+- reload board configs and clear a board's saved state
 
 ```
-mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-006/in/dial -m '{"angle_degrees": 330, "direction": "ccw"}'
+mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/_launcher/cmd -m '{"restart": "mb-005"}'
 ```
 
-To solve the combination, first turn away from the starting angle (`ccw` to 330), then send each step of the board's combination with its direction, waiting for each turn to finish.
+Commands: `start`, `stop`, `restart` and `clear_state` take a board ID; `reload_configs` takes `true`. The launcher now keeps running until Ctrl-C.
 
-All 353 tests passed on `dial-animation`, including solving MB-006's combination on the real firmware over a temporary local broker. It was also solved by hand against the Mosquitto on this Mac, and retained messages were cleared afterwards.
+All 399 tests passed on `launcher-control`, including end-to-end control of boards over a temporary local broker. It was also tried by hand against the Mosquitto on this Mac, including force-killing the launcher (the broker cleared its status), and retained messages were cleared afterwards.
 
 Nothing has been tested against real hardware.
 
 Not yet built:
 
-- launcher control: start, stop, restart, status and clearing saved state (spec 7.2 and 9.3)
 - fault injection (spec 9.2 and 9.3)
 - control panel and room monitor
 - `exclusions.yaml` and the drift check (spec 10)
@@ -53,7 +56,9 @@ Not yet built:
 - Further `socket` assumptions, unverified on real hardware: a non-blocking read returns whatever part of the data has arrived.
 - How should the network fault (spec 9.3) behave? Closing the connection tells the broker at once, unlike a pulled cable.
 - Is timer lateness acceptable for the latch locks in practice? In the throwaway script, MB-003 pulses measured 25.2 to 26.4 ms against its 25 ms cap.
-- If the launcher itself is force-killed (`kill -9`), the board processes keep running and must be stopped separately.
+- If the launcher itself is force-killed (`kill -9`), the board processes keep running and must be stopped separately, although the status is cleared.
+- If boards were ever split across sites or rooms, only the first room's status would be cleared after a force-kill (MQTT allows one Last Will).
+- Should `clear_state` and the status format be added to spec 9.3?
 - Nothing stops a second launcher starting the same boards; they would keep disconnecting each other.
 - A sim command published as retained while the launcher is running is applied, because the broker does not mark it as retained then. It is rejected the next time a launcher starts.
 - If the launcher is force-killed, the retained `view/inputs` messages stay on the broker.
@@ -77,7 +82,7 @@ Agreed while building the shims:
 - The launcher has no broker host option. The port and the firmware location can be set, defaulting to 1883 and `../MorseFlow`.
 - Each board's working directory is `run/<board_id>/`, ignored by git.
 - With no board names, the launcher starts every board. It refuses two boards with the same ID.
-- A board that stops unexpectedly is reported but not restarted; the others keep running, and the launcher exits with an error code when it ends.
+- A board that stops unexpectedly is reported but not restarted by itself; the others keep running, and the launcher exits with an error code when it ends.
 - Each board process calls `gc.freeze()` after loading, so the firmware's `gc.collect()` on every loop does not use about half a processor core per board.
 - `inputs.py` can set every input state now, not only the defaults, for the sim channel to reuse.
 - A switch is driven to its inactive level whatever its pull setting.
@@ -86,6 +91,11 @@ Agreed while building the shims:
 - Raw `in/port` levels are allowed on any port not reserved, and appear under `"port"` until a normal command replaces them.
 - Retained sim commands are rejected. Unknown payload keys are rejected.
 - The launcher clears the retained views when it stops, and keeps trying if the broker is not running.
+- **`_launcher/status` is `{"boards": {"mb-001": {"running": true}, ...}}`**, listing every board config, with `exit_code` after an unexpected stop. It is cleared when the launcher stops or is killed.
+- **`{"clear_state": "mb-006"}` is a new `_launcher` command**, not in the spec. It deletes only that board's `doorknob_config.json`, taking effect at its next start.
+- The launcher keeps running until Ctrl-C, even with no boards running.
+- A restarted board returns to the default inputs.
+- Reloading configs leaves running boards alone until restarted. If any config is unusable or two share an ID, the old list is kept.
 - **`in/dial` accepts an optional `direction` (`"cw"` or `"ccw"`), which spec 9.3 does not have.** Without it the combination cannot be solved by shortest-way turns to its targets. Directions follow the board's `clockwise_sign`; with none given the dial takes the shortest way, and `cw` for exactly 180 degrees.
 - Dial rates above 0 up to 1000 degrees per second are accepted. A new dial command replaces the current turn.
 - `view/inputs` shows the dial's current angle, updated about four times a second while it turns.
