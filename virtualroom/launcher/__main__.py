@@ -81,7 +81,9 @@ def run_boards(catalogue, labels, firmware_dir, port):
     channel = SimChannel(rooms, port)
     supervisor = Supervisor(specs, env, channel)
     reload = lambda: load_boards(firmware_dir, port)
-    channel.on_command = Control(supervisor, channel, reload).handle
+    control = Control(supervisor, channel, reload)
+    channel.on_command = control.handle
+    channel.on_offline = control.handle_offline
     say("launcher", "starting {} board(s) on {}:{}".format(
         len(labels), BROKER_HOST, port))
     try:

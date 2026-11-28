@@ -1,7 +1,7 @@
-"""The _launcher commands (spec 9.3 and 7.2).
+"""Commands the launcher carries out itself (spec 9.3 and 7.2).
 
-Start, stop and restart boards, re-read the board configs, and clear what a
-board has saved.
+Start, stop and restart boards, re-read the board configs, clear what a board
+has saved, and the crash and power faults.
 """
 
 import json
@@ -31,6 +31,21 @@ def parse_command(text):
     return action, value
 
 
+def parse_offline(text):
+    """Return (mode, enabled) from a fault/offline payload."""
+    try:
+        command = json.loads(text)
+    except ValueError:
+        raise ValueError("payload is not valid JSON")
+    if not isinstance(command, dict) or set(command) != {"mode", "enabled"}:
+        raise ValueError('give "mode" and "enabled" in a JSON object')
+    if command["mode"] not in ("crash", "power"):
+        raise ValueError('mode must be "crash" or "power"')
+    if type(command["enabled"]) is not bool:
+        raise ValueError('"enabled" must be true or false')
+    return command["mode"], command["enabled"]
+
+
 class Control:
     def __init__(self, supervisor, channel, load_boards):
         """``load_boards()`` re-reads the configs, returning (specs, rooms)."""
@@ -53,6 +68,20 @@ class Control:
                 self._clear_state(value)
             else:
                 getattr(self.supervisor, action)(value)
+        except (ValueError, OSError) as exc:
+            self.channel.reject(site, room, topic, str(exc))
+
+    def handle_offline(self, site, room, topic, board, text):
+        """A fault/offline command, also carried out on the supervisor's thread."""
+        self.supervisor.submit(
+            lambda: self.run_offline(site, room, topic, board, text)
+        )
+
+    def run_offline(self, site, room, topic, board, text):
+        try:
+            mode, enabled = parse_offline(text)
+            self._check_board(board, site, room)
+            self.supervisor.set_fault(board, mode, enabled)
         except (ValueError, OSError) as exc:
             self.channel.reject(site, room, topic, str(exc))
 

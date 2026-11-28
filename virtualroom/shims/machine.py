@@ -24,6 +24,7 @@ class _PinState:
         self.pull = None
         self.output = 0  # level the pin drives when it is an output
         self.driven = None  # level applied from outside; None means undriven
+        self.held = None  # a stuck-pin fault, which overrides what is driven
 
 
 class Pin:
@@ -63,6 +64,8 @@ class Pin:
         state = self._state
         if state.mode == Pin.OUT:
             return state.output
+        if state.held is not None:
+            return state.held
         if callable(state.driven):
             return state.driven()
         if state.driven is not None:
@@ -78,6 +81,15 @@ class Pin:
         if not callable(level) and level not in (0, 1, None):
             raise ValueError("level must be 0, 1, None or a function")
         self._state.driven = level
+
+    def sim_hold(self, level):
+        """Simulator only: stick an input at 0 or 1, whatever drives it.
+
+        None releases it, back to the level currently being driven.
+        """
+        if level not in (0, 1, None):
+            raise ValueError("level must be 0, 1 or None")
+        self._state.held = level
 
 
 def reset_pins():

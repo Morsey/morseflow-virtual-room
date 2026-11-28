@@ -12,6 +12,7 @@ import paho.mqtt.client as mqtt
 
 from virtualroom.launcher.board_link import BoardLink
 from virtualroom.launcher.guard import check_broker
+from virtualroom.launcher.sim_commands import NO_TARGET
 from virtualroom.launcher.supervisor import say
 
 SIM_ROOT = "morseflow-sim"
@@ -31,6 +32,8 @@ class SimChannel:
         )
         # Called with (site, room, topic, payload) for each _launcher command.
         self.on_command = lambda *command: None
+        # Called with (site, room, topic, board, payload) for fault/offline.
+        self.on_offline = lambda *command: None
         self.links = {}  # one per running board
         self._views = {}
         self._status = {}
@@ -130,23 +133,32 @@ class SimChannel:
                 self.reject(site, room, topic, "retained commands are not accepted")
             else:
                 self.on_command(site, room, topic, text)
-        elif len(parts) >= 6 and parts[4] == "in":
+        elif parts[4:] == ["fault", "offline"]:
+            # Acts on the whole process, so the board cannot do it itself.
+            if retained:
+                self.reject(site, room, topic, "retained commands are not accepted")
+            else:
+                self.on_offline(site, room, topic, parts[3], text)
+        elif len(parts) >= 6 and parts[4] in ("in", "fault"):
             reason = self._forward(parts, topic, text, retained)
             if reason:
                 self.reject(site, room, topic, reason)
 
     def _forward(self, parts, topic, text, retained):
-        """Pass an input command to its board, or return why not."""
+        """Pass an input or fault command to its board, or return why not."""
         site, room, board = parts[1:4]
         if retained:
             return "retained commands are not accepted"
         if self.boards.get(board) != (site, room):
             return "no board {} here".format(board)
-        if len(parts) != (6 if parts[5] == "dial" else 7):
-            return "unsupported input topic"
+        kind = parts[5] if parts[4] == "in" else "fault/" + parts[5]
+        if len(parts) != (6 if kind in NO_TARGET else 7):
+            return "unsupported topic"
+        if self._status.get(board, {}).get("fault") == "power":
+            return "board {} is powered off".format(board)
         command = {
-            "kind": parts[5],
-            "target": "".join(parts[6:]),  # the dial topic has none
+            "kind": kind,
+            "target": "".join(parts[6:]),  # some topics have none
             "payload": text,
             "topic": topic,
         }
@@ -175,7 +187,9 @@ class SimChannel:
 
     def _subscribe(self):
         for site, room in self._rooms():
-            self.client.subscribe("{}/{}/{}/+/in/#".format(SIM_ROOT, site, room), qos=1)
+            for group in ("in", "fault"):
+                topic = "{}/{}/{}/+/{}/#".format(SIM_ROOT, site, room, group)
+                self.client.subscribe(topic, qos=1)
             self.client.subscribe(self._launcher_topic(site, room, "cmd"), qos=1)
 
     def _on_connect(self, client, data, flags, reason_code, properties):

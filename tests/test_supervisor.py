@@ -2,6 +2,7 @@
 
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -208,3 +209,99 @@ def test_starting_clears_an_old_failure(make, interrupt_after, tmp_path):
     boards.specs["a"] = specs(tmp_path, a=FOREVER)["a"]
     boards.start("a")
     assert boards.status()["a"] == {"running": True}
+
+
+def process_state(pid):
+    """The "ps" state letter: T means stopped."""
+    result = subprocess.run(["ps", "-o", "state=", "-p", str(pid)],
+                            capture_output=True, text=True)
+    return result.stdout.strip()[:1]
+
+
+def wait_for_state(pid, wanted):
+    end = time.monotonic() + 2
+    while (process_state(pid) == "T") != wanted:
+        assert time.monotonic() < end
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def started(make, tmp_path):
+    boards = make(a=FOREVER)
+    boards.start("a")
+    return boards, pid_of(tmp_path, "a")
+
+
+def test_power_fault_freezes_and_releases_the_same_process(started):
+    boards, pid = started
+    boards.set_fault("a", "power", True)
+    wait_for_state(pid, True)
+    assert boards.status()["a"] == {"running": True, "fault": "power"}
+    boards.set_fault("a", "power", False)
+    wait_for_state(pid, False)
+    assert boards.status()["a"] == {"running": True}
+    assert boards._running["a"].pid == pid
+
+
+def test_crash_fault_kills_without_counting_as_a_failure(started, tmp_path):
+    boards, pid = started
+    boards.set_fault("a", "crash", True)
+    assert_not_running(pid)
+    assert boards.status()["a"] == {"running": False, "fault": "crash"}
+    assert boards.any_failed is False
+    assert boards.hooks.stopped == ["a"] and boards.hooks.logged == []
+    (tmp_path / "a" / "pid").unlink()
+    boards.set_fault("a", "crash", False)  # restarts it
+    assert pid_of(tmp_path, "a") != pid
+    assert boards.status()["a"] == {"running": True}
+
+
+@pytest.mark.parametrize("action", ["stop", "restart", "crash", "shutdown"])
+def test_a_frozen_board_can_still_be_ended(started, interrupt_after, action):
+    boards, pid = started
+    boards.set_fault("a", "power", True)
+    wait_for_state(pid, True)
+    began = time.monotonic()
+    if action == "shutdown":
+        interrupt_after(0.3)
+        boards.run([])
+    elif action == "crash":
+        boards.set_fault("a", "crash", True)
+    else:
+        getattr(boards, action)("a")
+    assert time.monotonic() - began < supervisor.STOP_TIMEOUT_S
+    assert_not_running(pid)
+    if action != "shutdown":  # after a shutdown the status is no longer used
+        assert boards.status()["a"].get("fault") != "power"
+    assert boards.any_failed is False
+
+
+@pytest.mark.parametrize(
+    "mode, enabled, message",
+    [("power", False, "no power fault"), ("crash", False, "no crash fault")],
+)
+def test_ending_a_fault_that_is_not_there_is_refused(started, mode, enabled, message):
+    with pytest.raises(ControlError, match=message):
+        started[0].set_fault("a", mode, enabled)
+
+
+def test_faults_need_a_running_board(make):
+    boards = make(a=FOREVER)
+    for mode in ("crash", "power"):
+        with pytest.raises(ControlError, match="not running"):
+            boards.set_fault("a", mode, True)
+
+
+def test_the_same_fault_twice_is_refused(started):
+    started[0].set_fault("a", "power", True)
+    with pytest.raises(ControlError, match="already has a power fault"):
+        started[0].set_fault("a", "power", True)
+
+
+def test_a_frozen_board_killed_from_outside_is_reported(started, interrupt_after):
+    boards, pid = started
+    boards.set_fault("a", "power", True)
+    os.kill(pid, signal.SIGKILL)
+    interrupt_after(0.6)
+    assert boards.run([]) == 1
+    assert boards.status()["a"] == {"running": False, "exit_code": -9}

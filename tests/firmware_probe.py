@@ -31,12 +31,12 @@ def run(milliseconds, until=lambda: False):
         idle()
 
 
-def expect(kind, matches, change):
+def expect(kind, matches, change, limit_ms=3000):
     """Make a change and wait for the firmware to report it."""
     events.clear()
     change()
     found = lambda: any(k == kind and matches(data) for k, data in events)
-    run(3000, found)
+    run(limit_ms, found)
     assert found(), "no matching {} event; saw {}".format(kind, events)
 
 
@@ -106,5 +106,32 @@ if inputs.dial is not None:
     reasons = [data["reason"] for kind, data in events if kind == "doorknob"]
     assert "success" in reasons, reasons
     changed += 1
+
+# 3. Sensor faults and stuck pins, as the firmware sees them.
+for port in range(1, 9):
+    kind = inputs.port_type(port)
+    if kind == "tof":
+        for broken, status in ((True, "error"), (False, "ready")):
+            # After an error the firmware only retries every 5 seconds.
+            expect("tof", lambda d: (d["port"], d["status"]) == (port, status),
+                   lambda: inputs.faults.set_tof(port, broken), 8000)
+            changed += 1
+    elif kind == "switch_input":
+        signal, settings = inputs._switch(port, None)
+        on = 1 if settings.get("active_value", 0) else 0
+        expect("switch", lambda d: d.get("active") is True,
+               lambda: inputs.faults.set_stuck(port, {signal: on}))
+        events.clear()
+        inputs.set_switch(port, False)  # cannot move a stuck pin
+        run(300)
+        assert not [k for k, _ in events if k == "switch"], events
+        expect("switch", lambda d: d.get("active") is False,
+               lambda: inputs.faults.set_stuck(port, {signal: None}))
+        changed += 1
+if inputs.dial is not None:
+    for broken, reason in ((True, "error"), (False, "recovered")):
+        expect("doorknob", lambda d: d["reason"] == reason,
+               lambda: inputs.faults.set_dial(broken))
+        changed += 1
 
 print("{} ok: {} input changes reported".format(config.BOARD_ID, changed))

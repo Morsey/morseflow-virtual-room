@@ -78,7 +78,7 @@ def test_guard_is_checked_before_connecting(channel, monkeypatch):
 def test_subscribes_to_inputs_and_launcher_commands(channel):
     channel._on_connect(channel.client, None, None, 0, None)
     assert channel.client.subscribed == [
-        (ROOT + "/+/in/#", 1), (ROOT + "/_launcher/cmd", 1)
+        (ROOT + "/+/in/#", 1), (ROOT + "/+/fault/#", 1), (ROOT + "/_launcher/cmd", 1)
     ]
 
 
@@ -89,6 +89,39 @@ def test_command_is_passed_to_the_board(channel):
         "topic": ROOT + "/mb-001/in/rfid/3",
     }]
     assert log_entries(channel) == []
+
+
+@pytest.mark.parametrize(
+    "suffix, kind, target",
+    [
+        ("network", "fault/network", ""),
+        ("dial", "fault/dial", ""),
+        ("tof/1", "fault/tof", "1"),
+        ("stuck/3", "fault/stuck", "3"),
+    ],
+)
+def test_fault_commands_are_passed_to_the_board(channel, suffix, kind, target):
+    channel.handle(ROOT + "/mb-001/fault/" + suffix, b"{}", False)
+    assert (channel.sent[0]["kind"], channel.sent[0]["target"]) == (kind, target)
+
+
+def test_offline_fault_is_handled_by_the_launcher(channel):
+    got = []
+    channel.on_offline = lambda *command: got.append(command)
+    topic = ROOT + "/mb-001/fault/offline"
+    channel.handle(topic, b"{}", False)
+    assert got == [("prodigy", "cmcm", topic, "mb-001", "{}")]
+    assert channel.sent == []
+    channel.handle(topic, b"{}", True)
+    assert len(got) == 1 and "retained" in log_entries(channel)[0]["reason"]
+
+
+@pytest.mark.parametrize("suffix", ["in/rfid/3", "fault/dial"])
+def test_commands_to_a_powered_off_board_are_rejected(channel, suffix):
+    channel.status_changed({"mb-001": {"running": True, "fault": "power"}})
+    channel.handle(ROOT + "/mb-001/" + suffix, b"{}", False)
+    assert channel.sent == []
+    assert "powered off" in log_entries(channel)[0]["reason"]
 
 
 def test_dial_command_has_no_number(channel):
