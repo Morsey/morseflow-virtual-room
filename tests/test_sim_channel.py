@@ -78,7 +78,7 @@ def test_guard_is_checked_before_connecting(channel, monkeypatch):
 def test_subscribes_to_inputs_and_launcher_commands(channel):
     channel._on_connect(channel.client, None, None, 0, None)
     assert channel.client.subscribed == [
-        (ROOT + "/+/in/#", 1), (ROOT + "/_launcher/cmd", 1)
+        (ROOT + "/+/in/#", 1), (ROOT + "/+/fault/#", 1), (ROOT + "/_launcher/cmd", 1)
     ]
 
 
@@ -89,6 +89,20 @@ def test_command_is_passed_to_the_board(channel):
         "topic": ROOT + "/mb-001/in/rfid/3",
     }]
     assert log_entries(channel) == []
+
+
+@pytest.mark.parametrize(
+    "suffix, kind, target",
+    [
+        ("network", "fault/network", ""),
+        ("dial", "fault/dial", ""),
+        ("tof/1", "fault/tof", "1"),
+        ("stuck/3", "fault/stuck", "3"),
+    ],
+)
+def test_fault_commands_are_passed_to_the_board(channel, suffix, kind, target):
+    channel.handle(ROOT + "/mb-001/fault/" + suffix, b"{}", False)
+    assert (channel.sent[0]["kind"], channel.sent[0]["target"]) == (kind, target)
 
 
 def test_dial_command_has_no_number(channel):

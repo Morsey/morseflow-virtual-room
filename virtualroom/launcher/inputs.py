@@ -9,6 +9,7 @@ from machine import Pin
 from sim_bookshelf import ShelfModel
 
 from virtualroom.launcher.dial import DEFAULT_RATE_DPS, Dial
+from virtualroom.launcher.faults import BoardFaults
 
 # Config dictionaries in the firmware's order of precedence (spec 5): a port
 # listed in two of them takes the first.
@@ -53,6 +54,7 @@ class BoardInputs:
         if knob:
             sign = 1 if int(knob.get("clockwise_sign", 1)) >= 0 else -1
             self.dial = Dial(sign)
+        self.faults = BoardFaults(self)
 
     def port_type(self, port):
         if port not in range(1, len(self.port_pins) + 1):
@@ -136,6 +138,8 @@ class BoardInputs:
             view["books"] = {str(n): state for n, state in self.shelf.books.items()}
         if self.dial is not None:
             view["dial"] = round(self.dial.angle, 2)  # where it is now
+        if self.faults.active:
+            view["faults"] = dict(self.faults.active)
         return view
 
     def apply_defaults(self):

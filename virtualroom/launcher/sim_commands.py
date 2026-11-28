@@ -1,4 +1,4 @@
-"""Sim input commands inside a board process (spec 9.3).
+"""Sim input and fault commands inside a board process (spec 9.3).
 
 The launcher passes each command down a pipe as one line of JSON. It is checked
 against this board's config, applied, and answered with either the new view of
@@ -17,21 +17,27 @@ PAYLOAD_KEYS = {
     "book": {"state"},
     "port": {"a", "b"},
     "dial": {"angle_degrees", "rate_dps", "direction"},
+    "fault/network": {"enabled", "duration_ms"},
+    "fault/tof": {"enabled"},
+    "fault/dial": {"enabled"},
+    "fault/stuck": {"a", "b"},
 }
+# Commands whose topic ends without a port or book number.
+NO_TARGET = {"dial", "fault/network", "fault/dial"}
 
 
 def apply_command(inputs, kind, target, text):
     """Apply one command, or raise ValueError and change nothing.
 
-    ``kind`` and ``target`` come from the topic, such as "rfid" and "3". The
-    dial has no target. ``text`` is the MQTT payload.
+    ``kind`` and ``target`` come from the topic, such as "rfid" and "3", or
+    "fault/tof" and "1". ``text`` is the MQTT payload.
     """
     if kind not in PAYLOAD_KEYS:
-        raise ValueError("unsupported input {!r}".format(kind))
-    if kind == "dial":
+        raise ValueError("unsupported command {!r}".format(kind))
+    if kind in NO_TARGET:
         if target:
-            raise ValueError("the dial topic takes no number")
-        _turn_dial(inputs, _payload(kind, text))
+            raise ValueError("the {} topic takes no number".format(kind))
+        _apply_to_board(inputs, kind, _payload(kind, text))
         return
     if not (target.isascii() and target.isdigit()):
         raise ValueError("{!r} is not a port or book number".format(target))
@@ -48,6 +54,13 @@ def apply_command(inputs, kind, target, text):
         inputs.set_tof(number, _distance(payload))
     elif kind == "book":
         inputs.set_book(number, _get(payload, "state", str))
+    elif kind == "fault/tof":
+        inputs.faults.set_tof(number, _get(payload, "enabled", bool))
+    elif kind == "fault/stuck":
+        # null is meaningful here (release), so values are checked by faults.
+        if any(type(v) not in (int, type(None)) for v in payload.values()):
+            raise ValueError("give a and/or b as 0, 1 or null")
+        inputs.faults.set_stuck(number, payload)
     else:
         levels = {name: _get(payload, name, int) for name in payload}
         inputs.set_port(number, **levels)
@@ -63,6 +76,7 @@ def serve(inputs, commands, replies):
             replies.write(json.dumps(message or {"view": inputs.view()}) + "\n")
             replies.flush()
 
+    inputs.faults.on_change = lambda: _report(reply)
     reply()  # so the launcher knows the starting inputs
     if inputs.dial is not None:
         threading.Thread(target=_run_dial, args=(inputs.dial, reply), daemon=True).start()
@@ -76,11 +90,30 @@ def serve(inputs, commands, replies):
             reply()
 
 
+def _report(reply):
+    try:
+        reply()
+    except (OSError, ValueError):  # the launcher has gone, closing the pipe
+        pass
+
+
 def _run_dial(dial, reply):
     try:
         dial.run(reply)
     except (OSError, ValueError):  # the launcher has gone, closing the pipe
         pass
+
+
+def _apply_to_board(inputs, kind, payload):
+    if kind == "dial":
+        _turn_dial(inputs, payload)
+    elif kind == "fault/dial":
+        inputs.faults.set_dial(_get(payload, "enabled", bool))
+    else:
+        options = {}
+        if "duration_ms" in payload:
+            options["duration_ms"] = _get(payload, "duration_ms", int)
+        inputs.faults.set_network(_get(payload, "enabled", bool), **options)
 
 
 def _turn_dial(inputs, payload):

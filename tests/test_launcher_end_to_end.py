@@ -481,3 +481,69 @@ def test_reload_configs_and_clear_saved_state(broker, tmp_path):
         subscriber.wait()
         shutil.rmtree(work_dir, ignore_errors=True)
     assert "Traceback" not in (tmp_path / "launcher.log").read_text()
+
+
+def test_network_and_sensor_faults(broker, tmp_path):
+    """Faults inside a board (spec 9.2), seen as Node-RED would see them."""
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_007", "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def received(topic):
+        lines = (line.partition(" ") for line in log.read_text().split("\n")[:-1])
+        return [json.loads(p) for t, _, p in lines if t == topic and p.startswith("{")]
+
+    def publish(topic, payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-t", topic,
+             "-m", json.dumps(payload)],
+            check=True,
+        )
+
+    board = "morseflow/prodigy/cmcm/mb-007"
+    sim = SIM + "/mb-007"
+
+    def statuses():
+        return [s["status"] for s in received(board + "/status")]
+
+    def tof_statuses():
+        return [e["data"]["status"] for e in received(board + "/event") if e["event"] == "tof"]
+
+    def faults():
+        views = received(sim + "/view/inputs")
+        return views[-1].get("faults") if views else None
+
+    try:
+        wait_until(lambda: tof_statuses() == ["ready"])
+        publish(sim + "/fault/tof/4", {"enabled": True})
+        wait_until(lambda: tof_statuses()[-1] == "error")
+        publish(sim + "/fault/tof/4", {"enabled": False})
+        wait_until(lambda: tof_statuses()[-1] == "ready")
+
+        seen = len(statuses())
+        publish(sim + "/fault/network", {"enabled": True, "duration_ms": 2000})
+        wait_until(lambda: "offline" in statuses()[seen:])
+        wait_until(lambda: faults() == {"network": True})
+        wait_until(lambda: statuses()[-1] == "online")  # reconnected by itself
+        wait_until(lambda: faults() is None)
+        publish(board + "/cmd/relay", {"enabled": True})  # listening again
+        wait_until(lambda: received(board + "/state")[-1]["state"]["relay_enabled"])
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+    text = (tmp_path / "launcher.log").read_text()
+    assert "Traceback" not in text and "stopped unexpectedly" not in text

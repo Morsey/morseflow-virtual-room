@@ -10,6 +10,26 @@ MicroPython streams are understood to work; it is not checked on a real board.
 import ipaddress
 import socket as _socket
 import sys
+import time
+import weakref
+
+
+# Simulator only: the network fault (spec 9.3).
+_sockets = weakref.WeakSet()  # every socket still in existence
+_cut_until = 0.0
+
+
+def sim_cut_network(seconds):
+    """Drop every connection, and refuse new ones for this long."""
+    global _cut_until
+    _cut_until = time.monotonic() + seconds
+    for sock in list(_sockets):
+        sock._sever()
+
+
+def sim_restore_network():
+    global _cut_until
+    _cut_until = 0.0
 
 
 def getaddrinfo(host, port):
@@ -22,9 +42,12 @@ class socket:
     def __init__(self):
         self._sock = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
         self._blocking = True
+        _sockets.add(self)
 
     def connect(self, address):
         _require_loopback(address[0])
+        if time.monotonic() < _cut_until:
+            raise OSError("simulated network fault")
         self._sock.connect(address)
 
     def setblocking(self, flag):
@@ -59,6 +82,14 @@ class socket:
 
     def close(self):
         self._sock.close()
+
+    def _sever(self):
+        # Shutting down, not closing, lets the firmware find out for itself:
+        # its next read is empty and its next write fails.
+        try:
+            self._sock.shutdown(_socket.SHUT_RDWR)
+        except OSError:
+            pass  # never connected, or already closed
 
 
 def _require_loopback(host):
