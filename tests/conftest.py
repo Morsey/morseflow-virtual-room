@@ -11,5 +11,6 @@ import machine  # noqa: E402  (needs the path set above)
 
 
 @pytest.fixture(autouse=True)
-def fresh_pins():
+def fresh_hardware():
     machine.reset_pins()
+    machine.reset_i2c()

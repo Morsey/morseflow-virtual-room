@@ -1,7 +1,14 @@
 """Fake of MicroPython's ``machine`` module, for running the firmware on a Mac.
 
-Only ``Pin`` exists so far (spec section 2).
+Only ``Pin``, ``Timer`` and ``I2C`` exist so far (spec section 2).
+Names starting ``sim_`` are for the simulator; the firmware never calls them.
 """
+
+import threading
+
+AS5600_ADDRESS = 0x36  # doorknob dial angle sensor
+AS5600_ANGLE_REGISTER = 0x0C
+VL53L0X_ADDRESS = 0x29  # ToF distance sensor
 
 # One entry per pin id. The state lives here, not on the Pin object, because on
 # real hardware two Pin(5) objects are the same physical pin.
@@ -67,3 +74,125 @@ class Pin:
 def reset_pins():
     """Simulator only: forget all pin state, so tests do not affect each other."""
     _pins.clear()
+
+
+class Timer:
+    """One-shot timer; the callback runs on a helper thread.
+
+    It can fire a few milliseconds later than on a real board.
+    """
+
+    ONE_SHOT = 0
+
+    def __init__(self, id=-1):
+        self.id = id
+        # Held while the callback runs, so deinit() cannot return half way
+        # through one. Re-entrant, so a callback may restart its own timer.
+        self._lock = threading.RLock()
+        self._thread = None
+
+    def init(self, *, period, mode, callback, hard=False):
+        """Start the timer, replacing any pending one. ``period`` is in ms."""
+        # The firmware only uses one-shot timers. ``hard`` (run as a hardware
+        # interrupt) has no equivalent here and is ignored.
+        if mode != Timer.ONE_SHOT:
+            raise ValueError("only Timer.ONE_SHOT is supported")
+        with self._lock:
+            self.deinit()
+            thread = threading.Timer(period / 1000, lambda: self._fire(thread, callback))
+            thread.daemon = True  # a pending pulse must not block process exit
+            self._thread = thread
+            thread.start()
+
+    def deinit(self):
+        with self._lock:
+            if self._thread is not None:
+                self._thread.cancel()
+                self._thread = None
+
+    def _fire(self, thread, callback):
+        with self._lock:
+            # cancel() is too late once a thread has woken, so check that this
+            # one has not been cancelled or replaced in the meantime.
+            if thread is not self._thread:
+                return
+            self._thread = None
+            callback(self)
+
+
+class _DialState:
+    def __init__(self):
+        self.degrees = 0.0
+        self.error = False
+
+
+class _TofState:
+    # Defaults from spec 9.3: present, and well beyond the "near" threshold.
+    def __init__(self):
+        self.present = True
+        self.distance_mm = 1000
+
+
+_dial = _DialState()
+_tofs = {}  # keyed by SDA pin id, which identifies the port a sensor is on
+
+
+class I2C:
+    """An I2C bus with only the devices the firmware looks for."""
+
+    def __init__(self, id, *, sda, scl, freq=400000):
+        self.id = id
+        self.sda = sda
+        self.scl = scl
+        self.freq = freq
+
+    def scan(self):
+        # Only the ToF code scans, so the dial is not listed here.
+        return [VL53L0X_ADDRESS] if sim_tof(self.sda.id).present else []
+
+    def readfrom_mem(self, addr, memaddr, nbytes):
+        """Read the dial angle: 12 bits, big-endian, in two bytes."""
+        # The dial answers on any bus. Nothing else can be read this way.
+        if (addr, memaddr, nbytes) != (AS5600_ADDRESS, AS5600_ANGLE_REGISTER, 2):
+            raise OSError("no simulated device for this read")
+        if _dial.error:
+            raise OSError("simulated dial sensor error")
+        # The final % makes angles that round up to 360 degrees read as 0.
+        raw = round(_dial.degrees * 4096 / 360) % 4096
+        return raw.to_bytes(2, "big")
+
+
+def sim_set_dial_angle(degrees):
+    """Simulator only. Jumps straight there; animating is the launcher's job."""
+    _dial.degrees = degrees % 360
+
+
+def sim_set_dial_error(enabled):
+    """Simulator only: make dial reads fail."""
+    _dial.error = bool(enabled)
+
+
+def sim_tof(sda_pin):
+    """Simulator only: the state of the ToF sensor on this SDA pin."""
+    if sda_pin not in _tofs:
+        _tofs[sda_pin] = _TofState()
+    return _tofs[sda_pin]
+
+
+def sim_set_tof_present(sda_pin, present):
+    """Simulator only: False behaves like an unplugged sensor."""
+    sim_tof(sda_pin).present = bool(present)
+
+
+def sim_set_tof_distance(sda_pin, distance_mm):
+    """Simulator only. 65535 means out of range."""
+    if not 0 <= distance_mm <= 65535:
+        raise ValueError("distance_mm must be 0 to 65535")
+    sim_tof(sda_pin).distance_mm = int(distance_mm)
+
+
+def reset_i2c():
+    """Simulator only: restore the default dial and ToF state."""
+    global _dial
+    _dial = _DialState()
+    _tofs.clear()
