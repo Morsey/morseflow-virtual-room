@@ -1,4 +1,4 @@
-"""Runs a whole virtual board against a temporary Mosquitto on this machine."""
+"""Runs whole virtual boards against a temporary Mosquitto on this machine."""
 
 import json
 import os
@@ -28,10 +28,10 @@ pytestmark = pytest.mark.skipif(
     reason="needs Mosquitto and the MorseFlow repo beside this one",
 )
 
-ROOT = "morseflow/prodigy/cmcm/mb-005"
+ALL_BOARDS = sorted(p.stem for p in FIRMWARE.glob("firmware/morseboard/board_configs/mb_*.py"))
 
 
-def wait_until(condition, seconds=10):
+def wait_until(condition, seconds=20):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         result = condition()
@@ -83,39 +83,61 @@ def messages(broker, tmp_path):
     subscriber.wait()
 
 
-def test_board_runs_obeys_a_command_and_stops(broker, messages):
+@pytest.mark.parametrize(
+    "arguments, boards",
+    [(["mb_005"], ["mb_005"]), ([], ALL_BOARDS)],
+    ids=["one board", "all boards"],
+)
+def test_boards_run_obey_a_command_and_stop(broker, messages, tmp_path, arguments, boards):
     # Compare the firmware folder before and after: it must not change.
     before = sorted(str(p) for p in FIRMWARE.rglob("*"))
-    launcher = subprocess.Popen(
-        [sys.executable, "-m", "virtualroom.launcher", "mb_005", "--port", str(broker)],
-        cwd=REPO, env=dict(os.environ), start_new_session=True,
-    )
+    output = tmp_path / "launcher.log"
+    with output.open("w") as log:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", *arguments, "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=log, stderr=subprocess.STDOUT,
+        )
+    ids = [name.replace("_", "-") for name in boards]
 
-    def latest(suffix):
-        found = [p for t, p in messages() if t == "{}/{}".format(ROOT, suffix)]
+    def latest(board_id, suffix):
+        topic = "morseflow/prodigy/cmcm/{}/{}".format(board_id, suffix)
+        found = [p for t, p in messages() if t == topic]
         return found[-1] if found else None
 
-    try:
-        status = wait_until(lambda: latest("status"))
-        assert (status["status"], status["board_id"]) == ("online", "mb-005")
-        state = wait_until(lambda: latest("state"))
-        assert state["state"]["relay_enabled"] is False
+    def relay_is(board_id, value):
+        state = latest(board_id, "state")
+        return bool(state) and state["state"]["relay_enabled"] is value
 
-        subprocess.run(
-            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1",
-             "-t", ROOT + "/cmd/relay", "-m", '{"enabled": true}'],
-            check=True,
-        )
-        wait_until(lambda: latest("state")["state"]["relay_enabled"] is True)
+    try:
+        for board_id in ids:
+            status = wait_until(lambda: latest(board_id, "status"))
+            assert (status["status"], status["board_id"]) == ("online", board_id)
+            wait_until(lambda: relay_is(board_id, False))
+
+        for board_id in ids:
+            subprocess.run(
+                [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1",
+                 "-t", "morseflow/prodigy/cmcm/{}/cmd/relay".format(board_id),
+                 "-m", '{"enabled": true}'],
+                check=True,
+            )
+        for board_id in ids:
+            wait_until(lambda: relay_is(board_id, True))
 
         launcher.send_signal(signal.SIGINT)
         assert launcher.wait(timeout=10) == 0
-        # The board's connection closed without a goodbye, so the Last Will shows.
-        wait_until(lambda: latest("status")["status"] == "offline")
+        # Connections closed without a goodbye, so each Last Will shows.
+        for board_id in ids:
+            wait_until(lambda: latest(board_id, "status")["status"] == "offline")
     finally:
         if launcher.poll() is None:
             os.killpg(launcher.pid, signal.SIGKILL)
 
     with pytest.raises(ProcessLookupError):
         os.killpg(launcher.pid, 0)  # no board process left behind
+    log_text = output.read_text()
+    for board_id in ids:
+        assert "{} | [mqtt] connected and subscribed".format(board_id) in log_text
+    assert "stopped unexpectedly" not in log_text
     assert sorted(str(p) for p in FIRMWARE.rglob("*")) == before

@@ -1,6 +1,12 @@
 import pytest
 
-from virtualroom.launcher.board_loader import board_config_path, load_board_config
+from virtualroom.launcher import __main__ as launcher
+from virtualroom.launcher.board_loader import (
+    board_config_path,
+    board_ids,
+    list_boards,
+    load_board_config,
+)
 
 # A config that tries to point at the real broker.
 HOSTILE = """
@@ -41,3 +47,58 @@ def test_board_settings_are_kept(firmware):
 def test_unknown_boards_are_rejected(firmware, board):
     with pytest.raises(ValueError):
         board_config_path(firmware, board)
+
+
+def add_board(firmware_dir, name, board_id):
+    path = firmware_dir / "board_configs" / (name + ".py")
+    path.write_text("BOARD_ID = {!r}\n".format(board_id))
+
+
+def test_every_board_config_is_listed_in_order(firmware):
+    add_board(firmware, "mb_010", "mb-010")
+    add_board(firmware, "mb_002", "mb-002")
+    (firmware / "board_configs" / "mb_003.txt").write_text("")
+    assert list_boards(firmware) == ["mb_001", "mb_002", "mb_010"]
+
+
+def test_missing_firmware_folder_lists_nothing(tmp_path):
+    assert list_boards(tmp_path / "nowhere") == []
+
+
+def test_board_ids(firmware):
+    add_board(firmware, "mb_002", "mb-002")
+    ids = board_ids(firmware, ["mb_001", "mb_002"], 1883)
+    assert ids == {"mb_001": "mb-001", "mb_002": "mb-002"}
+
+
+def test_loading_leaves_no_cache_files(firmware, monkeypatch):
+    monkeypatch.setattr("sys.dont_write_bytecode", False)
+    load_board_config(firmware, "mb_001", 1883)
+    assert not (firmware / "board_configs" / "__pycache__").exists()
+
+
+@pytest.mark.parametrize(
+    "boards, message",
+    [
+        (["mb_001", "mb_001"], "given twice"),
+        (["mb_001", "mb_002"], "more than one board has the ID mb-001"),
+        (["mb_001", "mb_999"], "unknown board"),
+    ],
+)
+def test_launcher_starts_nothing_if_any_board_is_bad(
+    firmware, monkeypatch, capsys, boards, message
+):
+    add_board(firmware, "mb_002", "mb-001")  # same ID as mb_001
+    root = firmware / "repo"
+    (root / "firmware").mkdir(parents=True)
+    (root / "firmware" / "morseboard").symlink_to(firmware)
+    started = []
+    monkeypatch.setattr(launcher, "supervise", lambda *args: started.append(args))
+    assert launcher.main(boards + ["--firmware", str(root)]) == 2
+    assert started == []
+    assert message in capsys.readouterr().err
+
+
+def test_launcher_refuses_when_no_boards_are_found(tmp_path, capsys):
+    assert launcher.main(["--firmware", str(tmp_path)]) == 2
+    assert "no board configs" in capsys.readouterr().err

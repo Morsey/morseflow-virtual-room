@@ -4,49 +4,39 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Built and merged into `main` (`f454375`):
+Merged into `main` (`4857799`, [pull request 1](https://github.com/Morsey/morseflow-virtual-room/pull/1)):
 
-- Design spec, `docs/virtual-room-device-spec.md` (draft v0.7).
-- Project instructions, `CLAUDE.md`.
-- `.gitignore`.
-
-No code is merged into `main` yet.
+- Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
+- Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet` and `vl53l0x`.
+- This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `launcher-one-board`. It adds a launcher that runs one virtual board:
+Current branch: `all-boards`. The launcher now runs every board, or the ones named:
 
 ```
-python -m virtualroom.launcher mb_005
+python -m virtualroom.launcher
+python -m virtualroom.launcher mb_001 mb_006
 ```
 
-It always uses the broker on `localhost` (options: `--port`, `--firmware`), runs the unmodified `app.main()` in its own process, and keeps the board's files in `run/<board_id>/`. Ctrl-C stops the board.
+It always uses the broker on `localhost` (options: `--port`, `--firmware`). Each board runs the unmodified `app.main()` in its own process, with its files in `run/<board_id>/` and its log lines labelled with the board ID. Ctrl-C stops them all.
 
-It is based on `socket-shim` (`e9e57a0`, not pushed), which adds MicroPython-style sockets and a loopback-only guard. That is based on `docs-status`, which is in [pull request 1](https://github.com/Morsey/morseflow-virtual-room/pull/1) (not yet merged):
+It is based on two branches that are neither pushed nor merged:
 
 | Branch | Commit | Covers |
 |---|---|---|
-| `shims-pin-time` | `c99d96a` | `machine.Pin`; the MicroPython tick functions (`time_shim.py`) |
-| `shims-timer-i2c` | `399a14e` | `machine.Timer` (one-shot), `machine.I2C` (dial angle, ToF scan), `vl53l0x` |
-| `shims-uart-neopixel-ethernet` | `d6b3a9a` | `machine.UART` (DFPlayer audio), `machine.idle`, `neopixel`, `ethernet` |
-| `docs-status` | `0943235` | this file and the "Status file" section in `CLAUDE.md` |
+| `socket-shim` | `e9e57a0` | MicroPython-style sockets with a loopback-only guard |
+| `launcher-one-board` | `921d033` | the launcher for one board and the broker safety guard (spec 2.1) |
 
-All 136 tests passed on `launcher-one-board`, including an end-to-end test of board `mb_005` against a temporary local broker.
+All 151 tests passed on `all-boards`, including an end-to-end test of all ten boards against a temporary local broker.
 
-Checks made with throwaway scripts, not kept in the repo:
+All ten boards were also run by hand against the Mosquitto on this Mac. Each published `status` and `state` and obeyed `cmd/relay`, using about 45% of one processor core in total. Their retained messages were cleared afterwards.
 
-- The real `MorseboardHardware` built on the shims for board configs `mb_001` to `mb_010` without errors (at `d6b3a9a`). This did not cover changing inputs.
-- The real MQTT client and service, through `socket_shim`, connected to a temporary local broker, published `status` and `state`, and obeyed `cmd/relay`. This used a stand-in for the hardware.
-
-With the launcher, run by hand:
-
-- `mb_005` ran against the Mosquitto on this Mac, published `status` and `state`, and obeyed `cmd/relay`. Its retained messages were cleared afterwards.
-
-Only `mb_005` has been run as a whole board. Nothing has been tested against real hardware.
+Inputs have not been changed while a board is running, and nothing has been tested against real hardware.
 
 Not yet built:
 
-- running all the boards together
+- restarting boards (spec 9.3)
 - input defaults: until then candle sensors read active (spec 6.5)
 - bookshelf wiring model (spec 7.3); until then the books read `between`, not `in`
 - sim control channel (spec 9.3), control panel and room monitor
@@ -62,7 +52,8 @@ Not yet built:
 - Further `socket` assumptions, unverified on real hardware: a non-blocking read returns whatever part of the data has arrived.
 - How should the network fault (spec 9.3) behave? Closing the connection tells the broker at once, unlike a pulled cable.
 - Is timer lateness acceptable for the latch locks in practice? In the throwaway script, MB-003 pulses measured 25.2 to 26.4 ms against its 25 ms cap.
-- If the launcher itself is force-killed (`kill -9`), the board process keeps running and must be stopped separately.
+- If the launcher itself is force-killed (`kill -9`), the board processes keep running and must be stopped separately.
+- Nothing stops a second launcher starting the same boards; they would keep disconnecting each other.
 
 ## Decisions since the spec
 
@@ -80,3 +71,6 @@ Agreed while building the shims:
 - Socket writes always send everything, even when non-blocking.
 - The launcher has no broker host option. The port and the firmware location can be set, defaulting to 1883 and `../MorseFlow`.
 - Each board's working directory is `run/<board_id>/`, ignored by git.
+- With no board names, the launcher starts every board. It refuses two boards with the same ID.
+- A board that stops unexpectedly is reported but not restarted; the others keep running, and the launcher exits with an error code when it ends.
+- Each board process calls `gc.freeze()` after loading, so the firmware's `gc.collect()` on every loop does not use about half a processor core per board.

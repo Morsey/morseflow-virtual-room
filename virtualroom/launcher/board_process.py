@@ -4,6 +4,7 @@ Started by the launcher, in the board's own working directory.
 """
 
 import argparse
+import gc
 import importlib
 import signal
 import sys
@@ -40,6 +41,10 @@ def prepare(board, firmware_dir, port):
     import config
 
     _check_setup(config, mqtt_client, socket_shim)
+    # The firmware runs gc.collect() on every pass of its loop, which is slow on
+    # a Mac (about half a processor core per board). Freezing what is loaded so
+    # far leaves those objects out of later collections, which are then cheap.
+    gc.freeze()
     return app
 
 
