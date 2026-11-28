@@ -87,7 +87,10 @@ input[type=number] { width: 6em; }
 .books { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .books label { display: flex; flex-direction: column; font-size: 12px; }
 .dial { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-.dial svg { width: 150px; height: 150px; touch-action: none; cursor: pointer; }
+.dial svg {
+  width: 150px; height: 150px; touch-action: none; cursor: pointer;
+  user-select: none; -webkit-user-select: none; /* dragging must not select the numbers */
+}
 .dial svg text { fill: var(--muted); font-size: 9px; text-anchor: middle; }
 .dial .face { fill: none; stroke: var(--line); stroke-width: 3; }
 .dial .tick { stroke: var(--muted); stroke-width: 1; }

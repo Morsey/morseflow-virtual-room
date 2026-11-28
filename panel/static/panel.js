@@ -236,6 +236,117 @@ function dialControl(board) {
   return el("div", {}, el("h3", { text: "Doorknob dial" }), box);
 }
 
+// ---- faults (spec 9.2)
+
+const faults = (board) => view(board).faults || {};
+
+// crash and power act on the whole board; the launcher carries them out.
+function offlineFault(board, mode, label) {
+  const node = toggle(label, () => status(board).fault === mode,
+    (enabled) => send(board, "fault/offline", { mode, enabled }));
+  updaters.push(() => {
+    const { running, fault } = status(board);
+    // On offer to a running board, or to end the fault it already has.
+    node.disabled = !(fault === mode || (running && !(mode === "power" && fault)));
+  });
+  return node;
+}
+
+function networkFault(board) {
+  const seconds = el("input", { type: "number", min: 1, max: 3600, value: 10,
+    "aria-label": "Seconds" });
+  const cut = toggle("Cut network", () => faults(board).network, (enabled) =>
+    send(board, "fault/network", enabled
+      ? { enabled, duration_ms: Math.round(Number(seconds.value) * 1000) }
+      : { enabled }));
+  return row("Network", "", cut, el("label", {}, "for ", seconds, " s"));
+}
+
+function stuckFault(board) {
+  const rows = board.stuck_ports.map((port) => {
+    const selects = ["a", "b"].map((signal) => {
+      const select = el("select", { "aria-label": `Port ${port} signal ${signal}`,
+        onchange: (event) => {
+          const value = event.target.value;
+          send(board, `fault/stuck/${port}`,
+               { [signal]: value === "" ? null : Number(value) });
+        } });
+      for (const [value, label] of [["", "free"], ["0", "stuck low"],
+                                    ["1", "stuck high"]]) {
+        select.append(el("option", { value, text: label }));
+      }
+      updaters.push(() => {
+        const held = (faults(board)[`stuck/${port}`] || {})[signal];
+        select.value = held === undefined ? "" : String(held);
+      });
+      return el("label", {}, `${signal.toUpperCase()} `, select);
+    });
+    return row(`Port ${port}`, "", ...selects);
+  });
+  return el("div", {}, el("h3", { text: "Stuck pins" }), ...rows);
+}
+
+function faultSection(board) {
+  const sensors = board.inputs.filter((input) => input.type === "tof").map(
+    ({ port, label }) => row(`ToF port ${port}`, label, toggle("Sensor missing",
+      () => faults(board)[`tof/${port}`],
+      (enabled) => send(board, `fault/tof/${port}`, { enabled }))));
+  if (board.dial) {
+    sensors.push(row("Dial sensor", "", toggle("Read error", () => faults(board).dial,
+      (enabled) => send(board, "fault/dial", { enabled }))));
+  }
+  const bad = button("Send a bad command",
+    () => post("/api/malformed", { board: board.id }));
+  const summary = el("summary", { text: "Faults" });
+  updaters.push(() => summary.classList.toggle("active",
+    Boolean(status(board).fault) || Object.keys(faults(board)).length > 0));
+  return el("details", {}, summary,
+    row("Board", "", offlineFault(board, "crash", "Crashed"),
+        offlineFault(board, "power", "Power pulled")),
+    enabledWhen(() => awake(board), networkFault(board), ...sensors,
+                row("Command", "bad JSON on cmd/relay", bad), stuckFault(board)));
+}
+
+// ---- launcher controls (spec 9.3)
+
+function launcherCommand(board, command) {
+  const topic = [SIM, board.site, board.room, "_launcher", "cmd"].join("/");
+  return post("/api/send", { topic, payload: command });
+}
+
+function processControls(board) {
+  const action = (name, label, allowed) => {
+    const node = button(label, () => launcherCommand(board, { [name]: board.id }));
+    updaters.push(() => { node.disabled = !(launcherRunning() && allowed()); });
+    return node;
+  };
+  const running = () => Boolean(status(board).running);
+  const controls = [
+    action("start", "Start", () => !running()),
+    action("stop", "Stop", running),
+    action("restart", "Restart", () => true),
+  ];
+  if (board.dial) {
+    controls.push(action("clear_state", "Clear saved dial code", () => true));
+  }
+  return el("div", { class: "row" }, ...controls);
+}
+
+// The launcher announces a reload in its log; the page then reads the new layout.
+function reloadIfAnnounced() {
+  const count = room.log.filter(
+    (entry) => String(entry.message).startsWith("reloaded")).length;
+  if (reloadsSeen !== null && count > reloadsSeen) build();
+  reloadsSeen = count;
+}
+
+function showLog() {
+  const entries = room.log.slice(-30).reverse().map((entry) => el("li", {
+    text: entry.message || `Rejected ${entry.rejected}: ${entry.reason}` }));
+  if (!entries.length) entries.push(el("li", { text: "Nothing yet." }));
+  document.getElementById("log").replaceChildren(...entries);
+}
+
 // ---- one card per board
 
 function badge(board) {
@@ -273,7 +384,9 @@ function boardCard(board) {
   const head = el("div", { class: "board-head" },
     el("h2", { text: board.id }), badge(board));
   return el("article", { class: "board", id: board.id }, head,
-    enabledWhen(() => awake(board), ...inputs, ...extras));
+    processControls(board),
+    enabledWhen(() => awake(board), ...inputs, ...extras),
+    faultSection(board));
 }
 
 // ---- the page
@@ -284,6 +397,9 @@ function redraw() {
   else if (!launcherRunning()) connection.textContent = "No launcher is running";
   else connection.textContent = "Connected";
   updaters.forEach((update) => update());
+  const reload = document.getElementById("reload");
+  reload.disabled = !launcherRunning();
+  showLog();
 }
 
 async function build() {
@@ -300,6 +416,7 @@ function listen() {
   const events = new EventSource("/api/events");
   events.onmessage = (event) => {
     room = JSON.parse(event.data);
+    reloadIfAnnounced();
     redraw();
   };
   events.onerror = () => { // the browser reconnects by itself
@@ -308,5 +425,11 @@ function listen() {
     document.getElementById("connection").textContent = "Panel server not responding";
   };
 }
+
+document.getElementById("reload").addEventListener("click", () => {
+  // One command per room; boards normally all share one.
+  const rooms = new Map(layouts.map((b) => [`${b.site}/${b.room}`, b]));
+  rooms.forEach((board) => launcherCommand(board, { reload_configs: true }));
+});
 
 build().then(listen);
