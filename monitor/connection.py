@@ -1,7 +1,7 @@
-"""The monitor's connection to a broker. It only listens (spec 9.4).
+"""The monitor's connection to a broker (spec 9.4).
 
-There is deliberately no way to send anything from here: no publishing and no
-Last Will. A test checks that this stays true.
+This only listens. Commands are sent by commands.py and nowhere else, and the
+monitor sets no Last Will. Tests check that this stays true.
 """
 
 import paho.mqtt.client as mqtt
@@ -17,6 +17,7 @@ class Connection:
         self.hosts, self.port = list(hosts), port
         self.host = self.hosts[0]
         self.error = None
+        self.on_lost = lambda: None  # called when the connection drops
         base = "morseflow/{}/{}/+".format(site, room)
         self.topics = [
             base + suffix for suffix in ("/status", "/state", "/event", "/cmd/#")
@@ -59,3 +60,4 @@ class Connection:
 
     def _on_disconnect(self, client, data, flags, reason_code, properties):
         self.model.set_connected(False)
+        self.on_lost()
