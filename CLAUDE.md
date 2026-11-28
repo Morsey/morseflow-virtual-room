@@ -29,17 +29,34 @@ Game and puzzle logic does NOT belong in this repo. It lives in Node-RED.
 
 At the end of each task, update `docs/STATUS.md`. If a decision changes the design, record it in `docs/STATUS.md` under "Decisions since the spec", and do not edit the spec unless I ask.
 
-## Layout (planned)
+## Layout
 
 ```
 docs/virtual-room-device-spec.md   design spec (source of truth)
-virtualroom/shims/                 fake machine, time, neopixel, socket, vl53l0x, ethernet
-virtualroom/launcher/              starts one process per board config
+docs/STATUS.md                     progress, open questions, decisions
+virtualroom/shims/                 fake hardware modules
+virtualroom/launcher/              runs one process per board; sim channel
+virtualroom/localweb.py            shared base for the two web servers
 monitor/                           room monitor
 panel/                             control panel web page
+drift/                             firmware drift check
 tests/
 exclusions.yaml                    firmware features deliberately not represented
+requirements.txt
+run/                               board working files (not in git)
 ```
+
+## Running and testing
+
+```
+.venv/bin/python -m virtualroom.launcher   the virtual boards
+.venv/bin/python -m panel                  control panel, http://127.0.0.1:8765
+.venv/bin/python -m monitor                room monitor, http://127.0.0.1:8766
+.venv/bin/python -m drift                  after firmware changes
+.venv/bin/python -m pytest -p no:cacheprovider
+```
+
+Tests need pytest and `requirements.txt` in `.venv`, Mosquitto, and MorseFlow beside this repo. Load firmware files only in ways that write nothing into MorseFlow.
 
 ## Environment
 
