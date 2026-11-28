@@ -83,13 +83,19 @@ def test_command_is_passed_to_the_board(channel):
     assert log_entries(channel) == []
 
 
+def test_dial_command_has_no_number(channel):
+    channel.handle(ROOT + "/mb-001/in/dial", b'{"angle_degrees": 90}', False)
+    assert (channel.sent[0]["kind"], channel.sent[0]["target"]) == ("dial", "")
+
+
 @pytest.mark.parametrize(
     "topic, retained, reason",
     [
         (ROOT + "/mb-001/in/rfid/3", True, "retained"),
         (ROOT + "/mb-099/in/rfid/3", False, "no board mb-099"),
         ("morseflow-sim/prodigy/other/mb-001/in/rfid/3", False, "no board mb-001"),
-        (ROOT + "/mb-001/in/dial", False, "unsupported"),
+        (ROOT + "/mb-001/in/dial/3", False, "unsupported"),
+        (ROOT + "/mb-001/in/rfid", False, "unsupported"),
         (ROOT + "/mb-001/in/rfid/3/extra", False, "unsupported"),
     ],
 )

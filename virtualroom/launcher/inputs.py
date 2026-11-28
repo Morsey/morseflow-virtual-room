@@ -8,6 +8,8 @@ import machine
 from machine import Pin
 from sim_bookshelf import ShelfModel
 
+from virtualroom.launcher.dial import DEFAULT_RATE_DPS, Dial
+
 # Config dictionaries in the firmware's order of precedence (spec 5): a port
 # listed in two of them takes the first.
 PORT_TYPES = (
@@ -45,6 +47,12 @@ class BoardInputs:
                 shelf.get("column_pins", (0, 1, 2, 3, 4)),
                 shelf.get("row_pins", (5, 6, 7, 8)),
             )
+
+        knob = getattr(config, "DOORKNOB_PUZZLE", None)
+        self.dial = None
+        if knob:
+            sign = 1 if int(knob.get("clockwise_sign", 1)) >= 0 else -1
+            self.dial = Dial(sign)
 
     def port_type(self, port):
         if port not in range(1, len(self.port_pins) + 1):
@@ -113,6 +121,12 @@ class BoardInputs:
             raise ValueError("this board has no bookshelf")
         self.shelf.set_book(book, state)
 
+    def set_dial(self, angle_degrees, rate_dps=DEFAULT_RATE_DPS, direction=None):
+        """Start turning the dial towards an angle (spec 7.2)."""
+        if self.dial is None:
+            raise ValueError("this board has no dial")
+        self.dial.turn(angle_degrees, rate_dps, direction)
+
     def view(self):
         """Every input the board has, in the same terms as the commands."""
         view = {name: dict(values) for name, values in self.values.items() if values}
@@ -120,11 +134,13 @@ class BoardInputs:
             view["port"] = {port: dict(levels) for port, levels in view["port"].items()}
         if self.shelf is not None:
             view["books"] = {str(n): state for n, state in self.shelf.books.items()}
+        if self.dial is not None:
+            view["dial"] = round(self.dial.angle, 2)  # where it is now
         return view
 
     def apply_defaults(self):
-        """How the room starts (spec 9.3). Books are "in" from the start, and
-        the dial default is built into the fake I2C device."""
+        """How the room starts (spec 9.3). Books are "in" and the dial is at 0
+        from the start."""
         for port in range(1, len(self.port_pins) + 1):
             kind = self.port_type(port)
             if kind == "rfid_input":

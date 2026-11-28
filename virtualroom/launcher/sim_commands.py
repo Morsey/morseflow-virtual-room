@@ -6,6 +6,7 @@ the inputs or the reason it was rejected. Nothing here touches MQTT.
 """
 
 import json
+import threading
 
 # For each kind of command: the payload keys it accepts.
 PAYLOAD_KEYS = {
@@ -15,17 +16,23 @@ PAYLOAD_KEYS = {
     "tof": {"distance_mm", "out_of_range"},
     "book": {"state"},
     "port": {"a", "b"},
+    "dial": {"angle_degrees", "rate_dps", "direction"},
 }
 
 
 def apply_command(inputs, kind, target, text):
     """Apply one command, or raise ValueError and change nothing.
 
-    ``kind`` and ``target`` come from the topic, such as "rfid" and "3".
-    ``text`` is the MQTT payload.
+    ``kind`` and ``target`` come from the topic, such as "rfid" and "3". The
+    dial has no target. ``text`` is the MQTT payload.
     """
     if kind not in PAYLOAD_KEYS:
         raise ValueError("unsupported input {!r}".format(kind))
+    if kind == "dial":
+        if target:
+            raise ValueError("the dial topic takes no number")
+        _turn_dial(inputs, _payload(kind, text))
+        return
     if not (target.isascii() and target.isdigit()):
         raise ValueError("{!r} is not a port or book number".format(target))
     number = int(target)
@@ -48,12 +55,17 @@ def apply_command(inputs, kind, target, text):
 
 def serve(inputs, commands, replies):
     """Answer commands until the launcher closes the pipe."""
+    lock = threading.Lock()  # the dial reports from its own thread
 
-    def reply(message):
-        replies.write(json.dumps(message) + "\n")
-        replies.flush()
+    def reply(message=None):
+        """Send a message, or without one the current view."""
+        with lock:
+            replies.write(json.dumps(message or {"view": inputs.view()}) + "\n")
+            replies.flush()
 
-    reply({"view": inputs.view()})  # so the launcher knows the starting inputs
+    reply()  # so the launcher knows the starting inputs
+    if inputs.dial is not None:
+        threading.Thread(target=_run_dial, args=(inputs.dial, reply), daemon=True).start()
     for line in commands:
         command = json.loads(line)
         try:
@@ -61,7 +73,29 @@ def serve(inputs, commands, replies):
         except Exception as exc:  # one bad command must not stop the rest
             reply({"error": str(exc), "topic": command["topic"]})
         else:
-            reply({"view": inputs.view()})
+            reply()
+
+
+def _run_dial(dial, reply):
+    try:
+        dial.run(reply)
+    except (OSError, ValueError):  # the launcher has gone, closing the pipe
+        pass
+
+
+def _turn_dial(inputs, payload):
+    options = {}  # anything left out takes the dial's own default
+    if "rate_dps" in payload:
+        options["rate_dps"] = _number(payload, "rate_dps")
+    if "direction" in payload:
+        options["direction"] = _get(payload, "direction", str)
+    inputs.set_dial(_number(payload, "angle_degrees"), **options)
+
+
+def _number(payload, key):
+    if type(payload.get(key)) not in (int, float):
+        raise ValueError("{!r} must be given as a number".format(key))
+    return payload[key]
 
 
 def _payload(kind, text):

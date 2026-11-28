@@ -241,3 +241,75 @@ def test_inputs_can_be_changed_over_mqtt(broker, tmp_path):
         subscriber.wait()
     text = (tmp_path / "launcher.log").read_text()
     assert "Traceback" not in text and "stopped unexpectedly" not in text
+
+
+def test_dial_combination_over_mqtt(broker, tmp_path):
+    """Turn MB-006's dial through its combination (spec 7.2 and 9.3)."""
+    config = {}
+    exec((FIRMWARE / "firmware/morseboard/board_configs/mb_006.py").read_text(), config)
+    knob = config["DOORKNOB_PUZZLE"]
+    steps = knob["sequence"]
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_006", "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def received(topic):
+        lines = (line.partition(" ") for line in log.read_text().split("\n")[:-1])
+        return [json.loads(p) for t, _, p in lines if t == topic and p.startswith("{")]
+
+    def publish(topic, payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-t", topic,
+             "-m", json.dumps(payload)],
+            check=True,
+        )
+
+    board = "morseflow/prodigy/cmcm/mb-006"
+    sim = "morseflow-sim/prodigy/cmcm/mb-006"
+
+    def reasons():
+        return [e["data"]["reason"] for e in received(board + "/event")
+                if e["event"] == "doorknob"]
+
+    def angle():
+        views = received(sim + "/view/inputs")
+        return views[-1]["dial"] if views else None
+
+    try:
+        wait_until(lambda: angle() == 0 and received(board + "/state"))
+        # Use the board file's combination, whatever has been saved in run/.
+        settings = {k: knob[k] for k in (
+            "sequence", "tolerance_degrees", "target_overturn_degrees",
+            "direction_deadband_degrees", "clockwise_sign", "auto_reset_ms")}
+        publish(board + "/cmd/doorknob/config", settings)
+        wait_until(lambda: "configured" in reasons())
+
+        moves = [((steps[0]["target"] - 30) % 360, "ccw")]
+        moves += [(step["target"], step["direction"]) for step in steps]
+        for target, direction in moves:
+            publish(sim + "/in/dial",
+                    {"angle_degrees": target, "rate_dps": 300, "direction": direction})
+            wait_until(lambda: angle() == target)
+            time.sleep(0.2)  # let the firmware read the final angle
+        wait_until(lambda: "success" in reasons())
+        views = [v["dial"] for v in received(sim + "/view/inputs")]
+        assert len(set(views)) > len(moves)  # in-between angles were reported
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+    text = (tmp_path / "launcher.log").read_text()
+    assert "Traceback" not in text and "stopped unexpectedly" not in text
