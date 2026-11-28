@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control` and `fault-injection` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -25,24 +25,18 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/_launcher/cmd -m '{"restart": "mb-005"}'
   ```
+- Fault injection (spec 9.2 and 9.3), on `morseflow-sim/prodigy/cmcm/<board>/fault/...`: `offline` (`"mode": "crash"` or `"power"`), `network`, `tof/<port>`, `dial` and `stuck/<port>`. For example:
+  ```
+  mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-005/fault/offline -m '{"mode": "power", "enabled": true}'
+  ```
+  A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `fault-injection`, not pushed or merged. It adds fault injection (spec 9.2 and 9.3) on `morseflow-sim/prodigy/cmcm/<board>/fault/...`, in two commits:
+Nothing.
 
-- `network`, `tof/<port>`, `dial` and `stuck/<port>` (`799eed2`)
-- `offline`, with `"mode": "crash"` or `"power"`
-
-```
-mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-005/fault/offline -m '{"mode": "power", "enabled": true}'
-```
-
-A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
-
-All 455 tests passed on `fault-injection`, including a power fault waiting for the broker's real keepalive timeout. Each fault was also tried against the Mosquitto on this Mac, and retained messages were cleared afterwards. A frozen board showed `offline` after about 39 seconds.
-
-Nothing has been tested against real hardware.
+All 455 tests passed on the merged code, including a power fault waiting for the broker's real keepalive timeout. Nothing has been tested against real hardware.
 
 Not yet built:
 
