@@ -4,42 +4,37 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (`4857799`, [pull request 1](https://github.com/Morsey/morseflow-virtual-room/pull/1)):
+Merged into `main` (`e5ce798`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) and [2](https://github.com/Morsey/morseflow-virtual-room/pull/2)):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
-- Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet` and `vl53l0x`.
+- Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
+- Launcher for all boards, or the ones named, each running the unmodified `app.main()` in its own process, with the broker safety guard (spec 2.1):
+  ```
+  python -m virtualroom.launcher
+  python -m virtualroom.launcher mb_001 mb_006
+  ```
+  It always uses the broker on `localhost` (options: `--port`, `--firmware`). Each board keeps its files in `run/<board_id>/`. Ctrl-C stops them all.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `all-boards`. The launcher now runs every board, or the ones named:
+Current branch: `input-defaults`, pushed to GitHub and not yet merged. It adds:
 
-```
-python -m virtualroom.launcher
-python -m virtualroom.launcher mb_001 mb_006
-```
+- input defaults at launch (spec 9.3): RFID `no_card`, switches inactive, candle sensors idle
+- the bookshelf wiring model (spec 7.3), with all books `in` at the start
+- `inputs.py`, which can set RFID, switch, candle and book inputs by meaning inside a board process
 
-It always uses the broker on `localhost` (options: `--port`, `--firmware`). Each board runs the unmodified `app.main()` in its own process, with its files in `run/<board_id>/` and its log lines labelled with the board ID. Ctrl-C stops them all.
+All 242 tests passed on `input-defaults`. These include the real firmware hardware code on all ten board configs: at the defaults nothing is active, and each changed RFID, switch, candle and book input produced the matching event.
 
-`all-boards` is pushed to GitHub and not yet merged. Besides the above, it contains two earlier branches that are also not merged:
+All ten boards were also run by hand against the Mosquitto on this Mac: candle sensors and switches were inactive, RFID readers showed `no_card`, and books showed `in`. Their retained messages were cleared afterwards.
 
-| Branch | Commit | Covers |
-|---|---|---|
-| `socket-shim` | `e9e57a0` | MicroPython-style sockets with a loopback-only guard |
-| `launcher-one-board` | `921d033` | the launcher for one board and the broker safety guard (spec 2.1) |
-
-All 151 tests passed on `all-boards`, including an end-to-end test of all ten boards against a temporary local broker.
-
-All ten boards were also run by hand against the Mosquitto on this Mac. Each published `status` and `state` and obeyed `cmd/relay`, using about 45% of one processor core in total. Their retained messages were cleared afterwards.
-
-Inputs have not been changed while a board is running, and nothing has been tested against real hardware.
+Inputs cannot yet be changed while a board is running, and nothing has been tested against real hardware.
 
 Not yet built:
 
-- restarting boards (spec 9.3)
-- input defaults: until then candle sensors read active (spec 6.5)
-- bookshelf wiring model (spec 7.3); until then the books read `between`, not `in`
-- sim control channel (spec 9.3), control panel and room monitor
+- sim control channel (spec 9.3): changing inputs over MQTT, the animated dial and restarting boards
+- fault injection (spec 9.2)
+- control panel and room monitor
 - `exclusions.yaml` and the drift check (spec 10)
 
 ## Open questions
@@ -74,3 +69,5 @@ Agreed while building the shims:
 - With no board names, the launcher starts every board. It refuses two boards with the same ID.
 - A board that stops unexpectedly is reported but not restarted; the others keep running, and the launcher exits with an error code when it ends.
 - Each board process calls `gc.freeze()` after loading, so the firmware's `gc.collect()` on every loop does not use about half a processor core per board.
+- `inputs.py` can set every input state now, not only the defaults, for the sim channel to reuse.
+- A switch is driven to its inactive level whatever its pull setting.

@@ -111,3 +111,14 @@ def test_reset_pins_forgets_state():
     Pin(2, Pin.OUT, value=1)
     reset_pins()
     assert Pin(2).value() == 0
+
+
+def test_outside_level_can_come_from_a_function():
+    level = [0]
+    pin = Pin(2, Pin.IN, Pin.PULL_UP)
+    pin.sim_drive(lambda: level[0])
+    assert pin.value() == 0
+    level[0] = 1
+    assert pin.value() == 1
+    pin.init(Pin.OUT, value=0)  # an output ignores the outside level
+    assert pin.value() == 0

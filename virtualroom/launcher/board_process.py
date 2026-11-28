@@ -19,7 +19,7 @@ SHADOWED = ("machine", "neopixel", "vl53l0x", "ethernet")
 
 
 def prepare(board, firmware_dir, port):
-    """Set everything up and return the firmware's ``app`` module."""
+    """Set everything up. Returns the firmware's ``app`` and the board's inputs."""
     # Checked again here, so running this file directly is guarded too.
     check_broker(BROKER_HOST, port)
     # The firmware repo is read-only: do not leave __pycache__ folders in it.
@@ -41,11 +41,17 @@ def prepare(board, firmware_dir, port):
     import config
 
     _check_setup(config, mqtt_client, socket_shim)
+    import pins
+    from virtualroom.launcher.inputs import BoardInputs
+
+    # Before app.main(), so ports see these levels from their first reading.
+    inputs = BoardInputs(config, pins.PORT_PINS)
+    inputs.apply_defaults()
     # The firmware runs gc.collect() on every pass of its loop, which is slow on
     # a Mac (about half a processor core per board). Freezing what is loaded so
     # far leaves those objects out of later collections, which are then cheap.
     gc.freeze()
-    return app
+    return app, inputs
 
 
 def _check_setup(config, mqtt_client, socket_shim):
@@ -69,7 +75,8 @@ def main(argv=None):
     # Python ignores Ctrl-C if its parent did; ask for it explicitly.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        prepare(args.board, args.firmware, args.port).main()
+        app, _inputs = prepare(args.board, args.firmware, args.port)
+        app.main()
     except KeyboardInterrupt:
         print("[launcher] {} stopped".format(args.board))
 
