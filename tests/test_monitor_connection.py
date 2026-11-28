@@ -58,8 +58,10 @@ def test_subscribes_to_device_topics_only():
         "morseflow/prodigy/cmcm/+/event", "morseflow/prodigy/cmcm/+/cmd/#",
     ]
     assert model.connected is True
+    lost = []
+    connection.on_lost = lambda: lost.append(True)
     connection._on_disconnect(client, None, None, 7, None)
-    assert model.connected is False
+    assert model.connected is False and lost == [True]
 
 
 def test_falls_back_to_the_next_address_and_round_again():
@@ -95,11 +97,16 @@ def test_client_id(name, expected):
     assert connection.client._client_id == expected.encode()
 
 
-def test_nothing_in_the_monitor_can_publish():
-    """Stage 1 is view only: no publishing and no Last Will anywhere."""
+def test_only_commands_py_can_publish():
+    """Publishing lives in one checked place, and there is no Last Will."""
+    publishes = r"publish\w*\s*\(|\.single\(|\.multiple\("
     for path in (REPO / "monitor").rglob("*.py"):
         source = path.read_text()
-        assert not re.search(r"publish\w*\s*\(|will_set|\.single\(|\.multiple\(", source), path
+        assert "will_set" not in source, path
+        if path.name == "commands.py":
+            assert len(re.findall(r"client\.publish\(", source)) == 1
+        else:
+            assert not re.search(publishes, source), path
 
 
 def test_nothing_in_the_monitor_uses_the_sim_channel():

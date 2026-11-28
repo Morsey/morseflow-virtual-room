@@ -1,5 +1,5 @@
-// The room monitor (spec 9.4). It only shows what the boards publish; it has no
-// controls. Text from the room is only ever set with textContent.
+// The room monitor (spec 9.4): shows what the boards publish. The command
+// controls are in commands.js. Text from the room is only set with textContent.
 "use strict";
 
 // A pulse or command is highlighted for this long.
@@ -163,7 +163,7 @@ function banner(data) {
   const node = document.getElementById("banner");
   node.className = `banner ${data.profile}`;
   const title = data.profile === "real" ? "REAL ROOM" : "Virtual room";
-  const detail = data.connected ? `connected to ${data.host} · view only`
+  const detail = data.connected ? `connected to ${data.host}`
     : `NOT CONNECTED: what is shown may be out of date. ${data.error || ""}`;
   node.replaceChildren(title, el("small", { text: detail }));
   document.title = `${title} – room monitor`;
@@ -187,13 +187,28 @@ function safeCard(id, board, connected) {
   }
 }
 
+// Each board is a column: readings, redrawn every time, above its command
+// controls, which stay put so that typing is not interrupted.
+function showBoards(data) {
+  const main = document.getElementById("boards");
+  Object.entries(data.boards).forEach(([id, board], position) => {
+    let column = document.getElementById(`column-${id}`);
+    if (!column) {
+      column = el("div", { class: "board-column", id: `column-${id}` }, el("div"));
+      main.insertBefore(column, main.children[position] || null);
+    }
+    column.firstChild.replaceChildren(safeCard(id, board, data.connected));
+    showControls(column, id, board, data);
+  });
+}
+
 function show(data) {
   banner(data);
   const notice = document.getElementById("notice");
   notice.textContent = data.notice || "";
   notice.hidden = !data.notice;
-  document.getElementById("boards").replaceChildren(...Object.entries(data.boards).map(
-    ([id, board]) => safeCard(id, board, data.connected)));
+  showBoards(data);
+  showArming(data);
   if (!showAllEvents) eventRows(data.events);
 }
 
@@ -209,6 +224,7 @@ document.getElementById("all-events").addEventListener("click", async (event) =>
 const stream = new EventSource("/api/events");
 stream.onmessage = (event) => show(JSON.parse(event.data));
 stream.onerror = () => { // the browser reconnects by itself
+  disableCommands();
   const node = document.getElementById("banner");
   node.className = "banner";
   node.textContent = "Monitor not responding: what is shown is out of date";
