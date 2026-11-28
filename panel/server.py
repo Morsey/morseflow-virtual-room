@@ -8,8 +8,9 @@ one deliberately bad message to test a board.
 import json
 import queue
 import re
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from virtualroom.localweb import LocalHandler, make_local_server
 
 STATIC = Path(__file__).resolve().parent / "static"
 PAGES = {
@@ -70,37 +71,35 @@ class Panel:
 
 
 def make_server(panel, port):
-    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
-    server.daemon_threads = True  # open event streams must not block exit
+    server = make_local_server(_Handler, port)
     server.panel = panel
     return server
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _Handler(LocalHandler):
+    pages, static = PAGES, STATIC
+
     def do_GET(self):
-        if not self._from_this_panel():
+        if not self.from_own_page() or self.serve_page():
             return
-        if self.path in PAGES:
-            name, content_type = PAGES[self.path]
-            self._reply(200, (STATIC / name).read_bytes(), content_type)
-        elif self.path == "/api/layout":
+        if self.path == "/api/layout":
             try:
                 boards = list(self.server.panel.load_layouts().values())
             except ValueError as exc:
-                self._json(500, {"error": str(exc)})
+                self.send_data(500, {"error": str(exc)})
             else:
-                self._json(200, {"boards": boards})
+                self.send_data(200, {"boards": boards})
         elif self.path == "/api/events":
             self._stream()
         else:
-            self._json(404, {"error": "not found"})
+            self.send_data(404, {"error": "not found"})
 
     def do_POST(self):
-        if not self._from_this_panel():
+        if not self.from_own_page():
             return
         # Other web sites cannot send this type here without permission.
         if self.headers.get("Content-Type") != "application/json":
-            self._json(415, {"error": "send application/json"})
+            self.send_data(415, {"error": "send application/json"})
             return
         try:
             body = self._body()
@@ -109,30 +108,12 @@ class _Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/malformed":
                 self.server.panel.malformed(body.get("board"))
             else:
-                self._json(404, {"error": "not found"})
+                self.send_data(404, {"error": "not found"})
                 return
         except (Rejected, ValueError) as exc:
-            self._json(400, {"error": str(exc)})
+            self.send_data(400, {"error": str(exc)})
         else:
-            self._json(200, {"ok": True})
-
-    def log_message(self, *args):
-        pass  # a line per request would bury anything useful
-
-    def _from_this_panel(self):
-        """Refuse requests aimed at another name, or made by another page.
-
-        Without this, a web site open in the browser could control the room.
-        """
-        port = self.server.server_address[1]
-        hosts = {"{}:{}".format(h, port) for h in ("127.0.0.1", "localhost")}
-        origin = self.headers.get("Origin")
-        if self.headers.get("Host") in hosts and (
-            origin is None or origin in {"http://" + h for h in hosts}
-        ):
-            return True
-        self._json(403, {"error": "refused"})
-        return False
+            self.send_data(200, {"ok": True})
 
     def _body(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -145,36 +126,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _stream(self):
         """Server-sent events: the room's state, every time it changes."""
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
+        self.start_stream()
         bridge = self.server.panel.bridge
         updates = bridge.listen()
         try:
             while True:
                 try:
-                    line = "data: {}\n\n".format(
-                        json.dumps(updates.get(timeout=KEEPALIVE_S))
-                    )
+                    self.send_event(updates.get(timeout=KEEPALIVE_S))
                 except queue.Empty:
-                    line = ": still here\n\n"  # finds out if the browser has gone
-                self.wfile.write(line.encode())
-                self.wfile.flush()
+                    self.send_event()
         except OSError:
             pass  # the browser closed the page
         finally:
             bridge.stop_listening(updates)
-
-    def _json(self, status, data):
-        self._reply(status, json.dumps(data).encode(), "application/json")
-
-    def _reply(self, status, body, content_type):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        # The page may load and contact only this server.
-        self.send_header("Content-Security-Policy", "default-src 'self'")
-        self.end_headers()
-        self.wfile.write(body)

@@ -35,13 +35,23 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
 
 ## In progress
 
-Nothing.
+Current branch: `room-monitor`, not pushed or merged. It adds a view-only room monitor (spec 9.4):
 
-All 522 tests passed on the merged code. The control panel's page has no automated tests: it was checked by hand in a browser against a temporary local broker. Nothing has been tested against real hardware.
+```
+python -m monitor
+python -m monitor --profile real
+```
+
+Then open `http://127.0.0.1:8766`. The `real` profile tries `cmcm.local`, then `cmcm`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. It has no way to publish.
+
+All 590 tests passed on `room-monitor`. The page was checked by hand in a browser against a temporary local broker, and the monitor was run against the Mosquitto on this Mac.
+
+**It has never connected to the real broker.** Nothing has been tested against real hardware.
 
 Not yet built:
 
-- room monitor
+- room monitor commands: the armed toggle, confirmations and output controls (spec 9.4)
+- by-room view and the `room` and `position` fields (spec 9.4)
 - `exclusions.yaml` and the drift check (spec 10)
 
 ## Open questions
@@ -61,7 +71,8 @@ Not yet built:
 - If the launcher is force-killed, the retained `view/inputs` messages stay on the broker.
 - Dial turns slower than about 30 degrees per second may not register: each change is below the firmware's 1.5 degree deadband (20 failed and 40 worked in a probe).
 - Should the dial `direction` field be added to spec 9.3?
-- Which screen shows the virtual speaker's "playing" indicator (spec 7.4)? Proposed: the room monitor.
+- **The clock's reported colour is not the colour shown.** The firmware's `state` gives the port's configured default `color`, not the colour sent with `numbers_on` or `flash_numbers`, so the monitor shows lit numbers in the default colour. This is firmware behaviour, so the real room would look the same.
+- For monitor commands: `cmd/status` drops a board's connection, and spec 9.4's command list leaves out the cross drop. Both need a decision.
 
 ## Decisions since the spec
 
@@ -104,3 +115,7 @@ Agreed while building the shims:
 - Restarting a board clears its faults.
 - The control panel is a small Python server and a plain web page, with no new libraries. It listens only on `127.0.0.1`, publishes only sim input, fault and launcher topics (plus a bad message to a board's `cmd/relay`), and refuses requests from other web pages.
 - The panel reads board layouts from the firmware configs itself. It shows no outputs or audio.
+- The room monitor is a web page, built view-only first. The virtual speaker's "playing" indicator is on it.
+- It always lists boards that have props in the local firmware configs (not the empty stubs), plus any other board it hears from.
+- A saved "online" status shows as "waiting for heartbeat" until a live one arrives, then "stale" after 45 s.
+- The monitor takes `--port`, `--web-port`, `--site`, `--room`, `--firmware` and `--name` (a client ID suffix). It has no broker host option.

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Room monitor</title>
+  <link rel="stylesheet" href="/monitor.css">
+</head>
+<body>
+  <div id="banner" class="banner" role="status">Connecting…</div>
+  <p id="notice" hidden></p>
+  <main id="boards"></main>
+  <section id="log-section">
+    <h2>Events</h2>
+    <p><button id="all-events" type="button">Show all kept events</button></p>
+    <table><tbody id="events"></tbody></table>
+  </section>
+  <script src="/monitor.js"></script>
+</body>
+</html>
