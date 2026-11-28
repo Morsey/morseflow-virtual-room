@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -621,3 +622,55 @@ def test_crash_and_power_faults(broker, tmp_path):
         os.killpg(launcher.pid, 0)
     text = (tmp_path / "launcher.log").read_text()
     assert "Traceback" not in text and "stopped unexpectedly" not in text
+
+
+def test_the_control_panel_drives_a_board(broker, messages, tmp_path):
+    """Browser request, to panel, to launcher, to the firmware's own event."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        web_port = probe.getsockname()[1]
+    processes = []
+    with (tmp_path / "processes.log").open("w") as output:
+        for command in (
+            ["virtualroom.launcher", "mb_001"],
+            ["panel", "--web-port", str(web_port)],
+        ):
+            processes.append(subprocess.Popen(
+                [sys.executable, "-m", *command, "--port", str(broker)],
+                cwd=REPO, env=dict(os.environ), start_new_session=True,
+                stdout=output, stderr=subprocess.STDOUT,
+            ))
+
+    def api(path, body=None):
+        request = urllib.request.Request(
+            "http://127.0.0.1:{}{}".format(web_port, path),
+            data=json.dumps(body).encode() if body else None,
+            headers={"Content-Type": "application/json"},
+        )
+        return urllib.request.urlopen(request, timeout=3)
+
+    def state():
+        try:
+            with api("/api/events") as stream:
+                return json.loads(stream.readline()[len(b"data: "):])
+        except OSError:
+            return None
+
+    def events():
+        return [p for t, p in messages() if t.endswith("mb-001/event")]
+
+    try:
+        wait_until(lambda: (state() or {}).get("views", {}).get("mb-001"))
+        wait_until(lambda: any(t.endswith("mb-001/state") for t, _ in messages()))
+        api("/api/send", {"topic": SIM + "/mb-001/in/rfid/3",
+                          "payload": {"state": "correct"}}).close()
+        wait_until(lambda: any(e["data"].get("rfid") == "correct" for e in events()))
+        wait_until(lambda: state()["views"]["mb-001"]["rfid"]["3"] == "correct")
+        for process in reversed(processes):
+            process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=10) == 0
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+    assert "Traceback" not in (tmp_path / "processes.log").read_text()

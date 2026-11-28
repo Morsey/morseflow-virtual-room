@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from virtualroom.launcher import __main__ as launcher
@@ -102,3 +104,17 @@ def test_launcher_starts_nothing_if_any_board_is_bad(
 def test_launcher_refuses_when_no_boards_are_found(tmp_path, capsys):
     assert launcher.main(["--firmware", str(tmp_path)]) == 2
     assert "no board configs" in capsys.readouterr().err
+
+
+def test_loading_from_many_threads_leaves_no_cache_files(firmware, monkeypatch):
+    # The panel loads configs on several threads at once.
+    monkeypatch.setattr("sys.dont_write_bytecode", False)
+    for n in range(2, 8):
+        add_board(firmware, "mb_00{}".format(n), "mb-00{}".format(n))
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(
+            lambda n: load_board_config(firmware, "mb_00{}".format(n % 7 + 1), 1883),
+            range(500),
+        ))
+    assert not list(firmware.rglob("__pycache__"))
+    assert not list(firmware.rglob("*.pyc"))

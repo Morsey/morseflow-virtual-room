@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control` and `fault-injection` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection` and `control-panel` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -30,17 +30,18 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-005/fault/offline -m '{"mode": "power", "enabled": true}'
   ```
   A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
+- Control panel (spec 9.1), a web page that drives the virtual room. With the launcher running, start `python -m panel` and open `http://127.0.0.1:8765` (options: `--port`, `--web-port`, `--firmware`). It has every input except raw pin levels, all the faults, and the launcher controls.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
 Nothing.
 
-All 455 tests passed on the merged code, including a power fault waiting for the broker's real keepalive timeout. Nothing has been tested against real hardware.
+All 522 tests passed on the merged code. The control panel's page has no automated tests: it was checked by hand in a browser against a temporary local broker. Nothing has been tested against real hardware.
 
 Not yet built:
 
-- control panel and room monitor
+- room monitor
 - `exclusions.yaml` and the drift check (spec 10)
 
 ## Open questions
@@ -60,6 +61,7 @@ Not yet built:
 - If the launcher is force-killed, the retained `view/inputs` messages stay on the broker.
 - Dial turns slower than about 30 degrees per second may not register: each change is below the firmware's 1.5 degree deadband (20 failed and 40 worked in a probe).
 - Should the dial `direction` field be added to spec 9.3?
+- Which screen shows the virtual speaker's "playing" indicator (spec 7.4)? Proposed: the room monitor.
 
 ## Decisions since the spec
 
@@ -100,3 +102,5 @@ Agreed while building the shims:
 - Stop, restart or launcher exit ends a frozen board outright. A deliberate crash does not count as an unexpected stop.
 - Board faults appear under `"faults"` in `view/inputs`; crash and power appear in `_launcher/status` as `"fault"`.
 - Restarting a board clears its faults.
+- The control panel is a small Python server and a plain web page, with no new libraries. It listens only on `127.0.0.1`, publishes only sim input, fault and launcher topics (plus a bad message to a board's `cmd/relay`), and refuses requests from other web pages.
+- The panel reads board layouts from the firmware configs itself. It shows no outputs or audio.
