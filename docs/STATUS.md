@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (`86bb858`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1), [2](https://github.com/Morsey/morseflow-virtual-room/pull/2) and [3](https://github.com/Morsey/morseflow-virtual-room/pull/3)):
+Merged into `main` (`a90078c`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [4](https://github.com/Morsey/morseflow-virtual-room/pull/4)):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -15,33 +15,30 @@ Merged into `main` (`86bb858`, pull requests [1](https://github.com/Morsey/morse
   ```
   It always uses the broker on `localhost` (options: `--port`, `--firmware`). Each board keeps its files in `run/<board_id>/`. Ctrl-C stops them all.
 - Input defaults at launch (spec 9.3) and the bookshelf wiring model (spec 7.3).
+- Changing inputs over MQTT while boards run (spec 9.3): RFID, switches, candles, books, ToF and raw port levels, with `view/inputs` and `_launcher/log`. For example:
+  ```
+  mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-001/in/rfid/3 -m '{"state": "correct"}'
+  ```
+  The launcher needs the libraries in `requirements.txt`.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `sim-inputs`, pushed to GitHub and not yet merged. It adds changing inputs over MQTT while boards run (spec 9.3):
-
-- RFID, switches, candles, books, ToF and raw port levels, on `morseflow-sim/<site>/<room>/<board_id>/in/...`
-- rejected commands reported on `.../_launcher/log`
-- each board's current inputs, retained on `.../<board_id>/view/inputs`
-- a new library, `paho-mqtt`, used by the launcher: `.venv/bin/pip install -r requirements.txt`
-
-For example:
+Current branch: `dial-animation`, not pushed or merged. It adds the animated doorknob dial (spec 7.2 and 9.3):
 
 ```
-mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-001/in/rfid/3 -m '{"state": "correct"}'
+mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-006/in/dial -m '{"angle_degrees": 330, "direction": "ccw"}'
 ```
 
-It is in two commits: the board-side commands (`430b443`) and the MQTT connection (`65e10bf`).
+To solve the combination, first turn away from the starting angle (`ccw` to 330), then send each step of the board's combination with its direction, waiting for each turn to finish.
 
-All 304 tests passed on `sim-inputs`, including an end-to-end test that changes inputs over a temporary local broker and checks the board events. The same was tried by hand against the Mosquitto on this Mac, and retained messages were cleared afterwards.
+All 353 tests passed on `dial-animation`, including solving MB-006's combination on the real firmware over a temporary local broker. It was also solved by hand against the Mosquitto on this Mac, and retained messages were cleared afterwards.
 
 Nothing has been tested against real hardware.
 
 Not yet built:
 
-- the dial over MQTT, animated (spec 7.2, `in/dial`)
-- launcher control: start, stop, restart and status (spec 9.3)
+- launcher control: start, stop, restart, status and clearing saved state (spec 7.2 and 9.3)
 - fault injection (spec 9.2 and 9.3)
 - control panel and room monitor
 - `exclusions.yaml` and the drift check (spec 10)
@@ -60,6 +57,8 @@ Not yet built:
 - Nothing stops a second launcher starting the same boards; they would keep disconnecting each other.
 - A sim command published as retained while the launcher is running is applied, because the broker does not mark it as retained then. It is rejected the next time a launcher starts.
 - If the launcher is force-killed, the retained `view/inputs` messages stay on the broker.
+- Dial turns slower than about 30 degrees per second may not register: each change is below the firmware's 1.5 degree deadband (20 failed and 40 worked in a probe).
+- Should the dial `direction` field be added to spec 9.3?
 
 ## Decisions since the spec
 
@@ -87,3 +86,6 @@ Agreed while building the shims:
 - Raw `in/port` levels are allowed on any port not reserved, and appear under `"port"` until a normal command replaces them.
 - Retained sim commands are rejected. Unknown payload keys are rejected.
 - The launcher clears the retained views when it stops, and keeps trying if the broker is not running.
+- **`in/dial` accepts an optional `direction` (`"cw"` or `"ccw"`), which spec 9.3 does not have.** Without it the combination cannot be solved by shortest-way turns to its targets. Directions follow the board's `clockwise_sign`; with none given the dial takes the shortest way, and `cw` for exactly 180 degrees.
+- Dial rates above 0 up to 1000 degrees per second are accepted. A new dial command replaces the current turn.
+- `view/inputs` shows the dial's current angle, updated about four times a second while it turns.

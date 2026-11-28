@@ -156,3 +156,55 @@ def test_serve_replies_to_each_command(inputs):
     assert second["view"]["switch"]["2"] is False
     assert third == {"error": "payload is not valid JSON", "topic": "t/rfid"}
     assert fourth["view"]["switch"]["2"] is True
+
+
+@pytest.fixture
+def knob_inputs():
+    config = types.SimpleNamespace(**{name: {} for name, _ in PORT_TYPES})
+    config.DOORKNOB_PUZZLE = {"clockwise_sign": 1}
+    return BoardInputs(config, PORT_PINS)
+
+
+def test_dial_command_starts_a_turn(knob_inputs):
+    assert knob_inputs.view()["dial"] == 0
+    send(knob_inputs, "dial", "", {"angle_degrees": 10, "rate_dps": 1000})
+    assert knob_inputs.view()["dial"] == 0  # not there instantly
+    knob_inputs.dial.advance(0.05)
+    assert knob_inputs.view()["dial"] == 10
+
+
+def test_dial_command_with_direction(knob_inputs):
+    send(knob_inputs, "dial", "", {"angle_degrees": 10.5, "direction": "ccw"})
+    knob_inputs.dial.advance(0.05)
+    assert knob_inputs.view()["dial"] == 354  # 120 degrees a second, backwards
+
+
+@pytest.mark.parametrize(
+    "target, text",
+    [
+        ("", "{}"),
+        ("", '{"angle_degrees": "90"}'),
+        ("", '{"angle_degrees": true}'),
+        ("", '{"angle_degrees": 360}'),
+        ("", '{"angle_degrees": -1}'),
+        ("", '{"angle_degrees": NaN}'),
+        ("", '{"angle_degrees": 90, "rate_dps": 0}'),
+        ("", '{"angle_degrees": 90, "rate_dps": 1001}'),
+        ("", '{"angle_degrees": 90, "rate_dps": Infinity}'),
+        ("", '{"angle_degrees": 90, "rate_dps": null}'),
+        ("", '{"angle_degrees": 90, "direction": "left"}'),
+        ("", '{"angle_degrees": 90, "speed": 5}'),
+        ("1", '{"angle_degrees": 90}'),
+    ],
+)
+def test_bad_dial_commands_do_not_move_it(knob_inputs, target, text):
+    with pytest.raises(ValueError):
+        apply_command(knob_inputs, "dial", target, text)
+    assert knob_inputs.dial.advance(0.05) is False
+    assert knob_inputs.view()["dial"] == 0
+
+
+def test_a_board_without_a_dial_rejects_it(inputs):
+    with pytest.raises(ValueError, match="no dial"):
+        send(inputs, "dial", "", {"angle_degrees": 90})
+    assert "dial" not in inputs.view()

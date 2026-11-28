@@ -72,12 +72,12 @@ class SimChannel:
             reason = "retained commands are not accepted"
         elif self.boards.get(board) != (site, room):
             reason = "no board {} is running here".format(board)
-        elif len(parts) != 7:
+        elif len(parts) != (6 if parts[5] == "dial" else 7):
             reason = "unsupported input topic"
         else:
             command = {
                 "kind": parts[5],
-                "target": parts[6],
+                "target": "".join(parts[6:]),  # the dial topic has none
                 # Bytes that are not text become invalid JSON, rejected by the board.
                 "payload": payload.decode("utf-8", errors="replace"),
                 "topic": topic,

@@ -5,6 +5,7 @@ config can only be loaded once. Nothing connects to a broker.
 """
 
 import sys
+import threading
 from pathlib import Path
 
 from virtualroom.launcher import board_process
@@ -89,5 +90,21 @@ if inputs.shelf is not None:
         expect("bookshelf", lambda d: (d["book"], d["state"]) == (10, value),
                lambda: inputs.set_book(10, value))
         changed += 1
+
+if inputs.dial is not None:
+    # The board's own combination, turned as a player would.
+    steps = config.DOORKNOB_PUZZLE["sequence"]
+    threading.Thread(target=inputs.dial.run, args=(lambda: None,), daemon=True).start()
+    # First move off the starting angle, so step 1 can arrive turning its way.
+    moves = [((steps[0]["target"] - 30) % 360, "ccw")]
+    moves += [(step["target"], step["direction"]) for step in steps]
+    events.clear()
+    for angle, direction in moves:
+        inputs.set_dial(angle, 600, direction)
+        run(4000, lambda: inputs.dial.angle == angle)
+        run(200)  # let the firmware read the final angle
+    reasons = [data["reason"] for kind, data in events if kind == "doorknob"]
+    assert "success" in reasons, reasons
+    changed += 1
 
 print("{} ok: {} input changes reported".format(config.BOARD_ID, changed))
