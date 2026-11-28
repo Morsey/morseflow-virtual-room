@@ -10,20 +10,8 @@ from sim_bookshelf import ShelfModel
 
 from virtualroom.launcher.dial import DEFAULT_RATE_DPS, Dial
 from virtualroom.launcher.faults import BoardFaults
+from virtualroom.launcher.layout import PORT_TYPES, port_type  # noqa: F401
 
-# Config dictionaries in the firmware's order of precedence (spec 5): a port
-# listed in two of them takes the first.
-PORT_TYPES = (
-    ("TOF_PORTS", "tof"),
-    ("CANDLE_PORTS", "candle"),
-    ("DEMON_KNOCKER_PORTS", "demon_knocker"),
-    ("NEOPIXEL_CHASE_PORTS", "neopixel_chase"),
-    ("LATCH_LOCK_PORTS", "latch_locks"),
-    ("CROSS_DROP_PORTS", "cross_drop"),
-    ("RFID_INPUT_PORTS", "rfid_input"),
-    ("SWITCH_INPUT_PORTS", "switch_input"),
-    ("DUAL_SWITCH_INPUT_PORTS", "dual_switch_input"),
-)
 # state: (is the "correct" line high, is the "wrong" line high)
 RFID_STATES = {
     "no_card": (False, False),
@@ -57,15 +45,7 @@ class BoardInputs:
         self.faults = BoardFaults(self)
 
     def port_type(self, port):
-        if port not in range(1, len(self.port_pins) + 1):
-            raise ValueError("no port {!r}".format(port))
-        # Pins taken by the bookshelf or dial override the port dictionaries.
-        if self._claimed_pins() & set(self.port_pins[port - 1]):
-            return "reserved"
-        for name, kind in PORT_TYPES:
-            if port in getattr(self.config, name):
-                return kind
-        return "output"
+        return port_type(self.config, self.port_pins, port)
 
     def set_rfid(self, port, state):
         self._require(port, "rfid_input")
@@ -204,17 +184,6 @@ class BoardInputs:
         found = self.port_type(port)
         if found != kind:
             raise ValueError("port {} is {}, not {}".format(port, found, kind))
-
-    def _claimed_pins(self):
-        claimed = set()
-        shelf = getattr(self.config, "BOOKSHELF_MATRIX", None)
-        if shelf:
-            claimed.update(shelf.get("column_pins", (0, 1, 2, 3, 4)))
-            claimed.update(shelf.get("row_pins", (5, 6, 7, 8)))
-        knob = getattr(self.config, "DOORKNOB_PUZZLE", None)
-        if knob:
-            claimed.update((knob.get("sda_pin", 10), knob.get("scl_pin", 11)))
-        return claimed
 
     def _drive(self, port, signal, level):
         pin_a, pin_b = self.port_pins[port - 1]

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtual room control panel</title>
+  <link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+  <header>
+    <h1>Virtual room</h1>
+    <p id="connection" role="status">Connecting…</p>
+    <button id="reload" type="button">Reload board configs</button>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <main id="boards"></main>
+  <section id="log-section">
+    <h2>Launcher log</h2>
+    <ul id="log"></ul>
+  </section>
+  <script src="/panel.js"></script>
+</body>
+</html>
