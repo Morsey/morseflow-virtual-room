@@ -19,7 +19,7 @@ Merged into `main` (`86bb858`, pull requests [1](https://github.com/Morsey/morse
 
 ## In progress
 
-Current branch: `sim-inputs`, not pushed or merged. It adds changing inputs over MQTT while boards run (spec 9.3):
+Current branch: `sim-inputs`, pushed to GitHub and not yet merged. It adds changing inputs over MQTT while boards run (spec 9.3):
 
 - RFID, switches, candles, books, ToF and raw port levels, on `morseflow-sim/<site>/<room>/<board_id>/in/...`
 - rejected commands reported on `.../_launcher/log`
@@ -32,7 +32,7 @@ For example:
 mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-001/in/rfid/3 -m '{"state": "correct"}'
 ```
 
-The board-side commands are committed (`430b443`); the MQTT connection is the rest of the branch.
+It is in two commits: the board-side commands (`430b443`) and the MQTT connection (`65e10bf`).
 
 All 304 tests passed on `sim-inputs`, including an end-to-end test that changes inputs over a temporary local broker and checks the board events. The same was tried by hand against the Mosquitto on this Mac, and retained messages were cleared afterwards.
 
