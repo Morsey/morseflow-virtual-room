@@ -21,7 +21,7 @@ python -m virtualroom.launcher mb_001 mb_006
 
 It always uses the broker on `localhost` (options: `--port`, `--firmware`). Each board runs the unmodified `app.main()` in its own process, with its files in `run/<board_id>/` and its log lines labelled with the board ID. Ctrl-C stops them all.
 
-It is based on two branches that are neither pushed nor merged:
+`all-boards` is pushed to GitHub and not yet merged. Besides the above, it contains two earlier branches that are also not merged:
 
 | Branch | Commit | Covers |
 |---|---|---|
