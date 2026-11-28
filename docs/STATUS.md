@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (`58c7b33`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5)):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -21,24 +21,17 @@ Merged into `main` (`58c7b33`, pull requests [1](https://github.com/Morsey/morse
   ```
   The launcher needs the libraries in `requirements.txt`.
 - Animated doorknob dial (spec 7.2): `.../mb-006/in/dial` with `angle_degrees` and optional `rate_dps` and `direction`. To solve the combination, first turn away from the start (`ccw` to 330), then send each step with its direction.
+- Launcher control (spec 9.3), over `morseflow-sim/prodigy/cmcm/_launcher/cmd`: `start`, `stop`, `restart` and `clear_state` take a board ID; `reload_configs` takes `true`. `_launcher/status` is retained. The launcher keeps running until Ctrl-C.
+  ```
+  mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/_launcher/cmd -m '{"restart": "mb-005"}'
+  ```
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `launcher-control`, not pushed or merged. It adds launcher control (spec 9.3), in two commits:
+Nothing.
 
-- start, stop and restart boards, and a retained status (`df528e7`)
-- reload board configs and clear a board's saved state
-
-```
-mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/_launcher/cmd -m '{"restart": "mb-005"}'
-```
-
-Commands: `start`, `stop`, `restart` and `clear_state` take a board ID; `reload_configs` takes `true`. The launcher now keeps running until Ctrl-C.
-
-All 399 tests passed on `launcher-control`, including end-to-end control of boards over a temporary local broker. It was also tried by hand against the Mosquitto on this Mac, including force-killing the launcher (the broker cleared its status), and retained messages were cleared afterwards.
-
-Nothing has been tested against real hardware.
+All 399 tests passed on the merged code, including end-to-end tests over a temporary local broker. Nothing has been tested against real hardware.
 
 Not yet built:
 
