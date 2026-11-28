@@ -1,1 +1,2 @@
 paho-mqtt>=2,<3
+PyYAML>=6,<7
