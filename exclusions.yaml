@@ -1,0 +1,35 @@
+# Firmware the virtual room deliberately ignores (spec 10). The drift check
+# skips these. Paths are relative to the MorseFlow repo.
+
+- path: firmware/pib/rfid_reader
+  reason: PIB firmware; the virtual room reproduces only its two status lines
+- path: firmware/pib/epaper_display
+  reason: separate network device, possible later phase
+- path: firmware/pib/alter_display
+  reason: separate network device, possible later phase
+- path: firmware/pib/temple_display
+  reason: separate network device, possible later phase
+- path: firmware/pib/door_knob_puzzle
+  reason: superseded by the Morseboard version
+- path: firmware/pib/tof_sensor
+  reason: superseded by the Morseboard version
+- path: References
+  reason: reference material, not firmware
+- path: firmware/downloads
+  reason: downloaded files, not firmware
+- path: firmware/morseboard/test_scripts
+  reason: bench tests, not run by the boards' app
+
+# Morseboard files the virtual room never runs.
+- path: firmware/morseboard/boot.py
+  reason: the launcher runs app.main() directly
+- path: firmware/morseboard/main.py
+  reason: the launcher runs app.main() directly
+- path: firmware/morseboard/ethernet.py
+  reason: replaced by virtualroom/shims/ethernet.py
+- path: firmware/morseboard/vl53l0x.py
+  reason: replaced by virtualroom/shims/vl53l0x.py
+- path: firmware/morseboard/board_config.py
+  reason: the launcher supplies each board's config
+- path: firmware/morseboard/board_configs/template.py
+  reason: an example, not a board

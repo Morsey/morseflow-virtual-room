@@ -36,13 +36,24 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
 
 ## In progress
 
-Current branch: `monitor-switch`, not pushed or merged. It adds a Virtual / Real switch to the room monitor's page. Switching disarms, disconnects, clears the boards and event log, then connects to the other broker. Commands and arming are refused from a page still showing the other room. The login is offered only to the real broker. `--profile` now sets just the starting room.
+Two branches, neither pushed nor merged:
 
-All 697 tests passed. The switch was tried in a browser with both profiles pointed at this Mac, so it has not been switched to the real broker here.
+| Branch | Covers |
+|---|---|
+| `monitor-switch` (`714bb99`) | a Virtual / Real switch on the room monitor's page. Switching disarms, disconnects, clears the boards and event log, then connects to the other broker. Commands and arming are refused from a page still showing the other room. The login is offered only to the real broker. `--profile` sets just the starting room. |
+| `drift-check`, based on `monitor-switch` | the drift check (spec 10), with `exclusions.yaml` |
 
-Not yet built:
+After refreshing the firmware, run:
 
-- `exclusions.yaml` and the drift check (spec 10)
+```
+python -m drift
+```
+
+If it reports drift, paste the report to Claude. Once support is added and tested, record the new firmware with `python -m drift --accept`. One test also fails while the firmware has drifted. The record is `drift/supported.json`, made from firmware `12f8244`. The check needs PyYAML (`requirements.txt`).
+
+All 733 tests passed on `drift-check`. The room switch was tried in a browser with both profiles pointed at this Mac, so it has not been switched to the real broker here.
+
+Nothing else from the spec is waiting to be built.
 
 Parked:
 
@@ -121,3 +132,6 @@ Agreed while building the shims:
 - Relay, switched 5V and status refresh sit in each board's header. The audio tile appears on boards that have props, since `state` does not say whether a board has a sound player.
 - The monitor's page can switch between the `virtual` and `real` profiles while running. It chooses a profile only, never a broker address.
 - The by-room view is parked.
+- The drift check also lists firmware files and board configs whose contents changed ("check behaviour"), beyond spec 10's four checks.
+- `exclusions.yaml` adds to the spec's list the firmware files the virtual room never runs or replaces: `boot.py`, `main.py`, `ethernet.py`, `vl53l0x.py`, `board_config.py` and `board_configs/template.py`.
+- Uncovered imports are reported even after `--accept`. The check looks at names imported or used from the faked modules, not at new methods called on their objects.
