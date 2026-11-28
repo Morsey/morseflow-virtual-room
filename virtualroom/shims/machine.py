@@ -63,14 +63,20 @@ class Pin:
         state = self._state
         if state.mode == Pin.OUT:
             return state.output
+        if callable(state.driven):
+            return state.driven()
         if state.driven is not None:
             return state.driven
         return 1 if state.pull == Pin.PULL_UP else 0
 
     def sim_drive(self, level):
-        """Simulator only: apply an outside level (0 or 1), or None to release."""
-        if level not in (0, 1, None):
-            raise ValueError("level must be 0, 1 or None")
+        """Simulator only: apply an outside level (0 or 1), or None to release.
+
+        ``level`` may also be a function returning 0 or 1, called on each read,
+        for wiring whose level depends on other pins.
+        """
+        if not callable(level) and level not in (0, 1, None):
+            raise ValueError("level must be 0, 1, None or a function")
         self._state.driven = level
 
 

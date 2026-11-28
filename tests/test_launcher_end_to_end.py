@@ -109,6 +109,17 @@ def test_boards_run_obey_a_command_and_stop(broker, messages, tmp_path, argument
         state = latest(board_id, "state")
         return bool(state) and state["state"]["relay_enabled"] is value
 
+    def at_rest(board_id):
+        """Candle sensors idle and, where fitted, every book in."""
+        state = latest(board_id, "state")["state"]
+        shelf = state.get("bookshelf")
+        if shelf and not shelf["ready"]:  # the first scan has not finished
+            return False
+        assert not any(c["sensor_active"] for c in state["candles"])
+        assert not any(s["active"] for s in state["switches"])
+        assert not shelf or {b["state"] for b in shelf["books"]} == {"in"}
+        return True
+
     try:
         for board_id in ids:
             status = wait_until(lambda: latest(board_id, "status"))
@@ -124,6 +135,7 @@ def test_boards_run_obey_a_command_and_stop(broker, messages, tmp_path, argument
             )
         for board_id in ids:
             wait_until(lambda: relay_is(board_id, True))
+            wait_until(lambda: at_rest(board_id))
 
         launcher.send_signal(signal.SIGINT)
         assert launcher.wait(timeout=10) == 0

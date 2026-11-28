@@ -1,0 +1,93 @@
+"""Runs one board's real hardware code and changes its inputs.
+
+Used by test_firmware_inputs.py in a separate process, because the firmware's
+config can only be loaded once. Nothing connects to a broker.
+"""
+
+import sys
+from pathlib import Path
+
+from virtualroom.launcher import board_process
+
+board, firmware_dir = sys.argv[1], Path(sys.argv[2])
+_app, inputs = board_process.prepare(board, firmware_dir, 1883)
+
+import config
+from hardware import MorseboardHardware
+from machine import idle
+from time import ticks_diff, ticks_ms
+
+hardware = MorseboardHardware()
+hardware.safe_defaults()
+events = []
+
+
+def run(milliseconds, until=lambda: False):
+    start = ticks_ms()
+    while ticks_diff(ticks_ms(), start) < milliseconds and not until():
+        hardware.update(ticks_ms())
+        events.extend(hardware.consume_events())
+        idle()
+
+
+def expect(kind, matches, change):
+    """Make a change and wait for the firmware to report it."""
+    events.clear()
+    change()
+    found = lambda: any(k == kind and matches(data) for k, data in events)
+    run(3000, found)
+    assert found(), "no matching {} event; saw {}".format(kind, events)
+
+
+# 1. At the defaults, nothing is happening.
+run(1000)
+assert {kind for kind, _ in events} <= {"tof"}, events
+state = hardware.state()
+assert all(r["rfid"] == "no_card" for r in state["demon_seals"]["readers"])
+assert not any(c["sensor_active"] for c in state["candles"])
+assert not any(s["active"] for s in state["switches"])
+if "bookshelf" in state:
+    assert state["bookshelf"]["ready"]
+    assert {b["state"] for b in state["bookshelf"]["books"]} == {"in"}
+
+# 2. Each input in turn, changed and then put back.
+changed = 0
+for port in range(1, 9):
+    kind = inputs.port_type(port)
+    if kind == "rfid_input":
+        for value in ("correct", "wrong", "invalid", "no_card"):
+            expect("rfid", lambda d: (d["port"], d["rfid"]) == (port, value),
+                   lambda: inputs.set_rfid(port, value))
+            changed += 1
+    elif kind in ("switch_input", "cross_drop"):
+        for value in (True, False):
+            expect("switch", lambda d: (d["port"], d.get("active")) == (port, value),
+                   lambda: inputs.set_switch(port, value))
+            changed += 1
+    elif kind == "dual_switch_input":
+        for signal in ("a", "b"):
+            for value in (True, False):
+                expect(
+                    "switch",
+                    lambda d: [(c["signal"], c["active"]) for c in d.get("changes", [])]
+                    == [(signal, value)],
+                    lambda: inputs.set_switch(port, value, signal),
+                )
+                changed += 1
+    elif kind == "candle":
+        for value in (True, False):
+            expect("candle", lambda d: (d["port"], d["sensor_active"]) == (port, value),
+                   lambda: inputs.set_candle(port, value))
+            changed += 1
+
+if inputs.shelf is not None:
+    for book in range(1, 11):
+        expect("bookshelf", lambda d: (d["book"], d["state"]) == (book, "out"),
+               lambda: inputs.set_book(book, "out"))
+        changed += 1
+    for value in ("between", "both", "in"):
+        expect("bookshelf", lambda d: (d["book"], d["state"]) == (10, value),
+               lambda: inputs.set_book(10, value))
+        changed += 1
+
+print("{} ok: {} input changes reported".format(config.BOARD_ID, changed))
