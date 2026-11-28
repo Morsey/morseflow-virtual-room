@@ -22,7 +22,8 @@ def parse_args(argv):
         prog="python -m monitor",
         description="Watch a room, virtual or real, and send it output commands.",
     )
-    parser.add_argument("--profile", choices=sorted(PROFILES), default="virtual")
+    parser.add_argument("--profile", choices=sorted(PROFILES), default="virtual",
+                        help="room to start with; the page can switch")
     parser.add_argument("--port", type=int, default=1883,
                         help="broker port (default: %(default)s)")
     parser.add_argument("--web-port", type=int, default=WEB_PORT,
@@ -52,17 +53,28 @@ def expected_boards(args):
         return [], "Showing only boards heard from: {}".format(exc)
 
 
+def connection_maker(args, model):
+    """A function making the (unstarted) connection for a profile."""
+
+    def connect(profile):
+        # The login is for the real broker, and is not offered to any other.
+        login = credentials() if profile == "real" else (None, None)
+        return Connection(
+            model, PROFILES[profile], args.port, args.site, args.room,
+            name=args.name, login=login,
+        )
+
+    return connect
+
+
 def main(argv=None):
     args = parse_args(argv)
     boards, notice = expected_boards(args)
     model = Model(args.site, args.room, boards)
-    connection = Connection(
-        model, PROFILES[args.profile], args.port, args.site, args.room,
-        name=args.name, login=credentials(),
-    )
-    commander = Commander(model, connection.client, args.profile, args.site, args.room)
-    connection.on_lost = commander.disarm
-    monitor = Monitor(model, connection, commander, args.profile, notice)
+    connect = connection_maker(args, model)
+    # Monitor gives the commander its connection.
+    commander = Commander(model, None, args.profile, args.site, args.room)
+    monitor = Monitor(model, connect, commander, args.profile, notice)
     try:
         server = make_server(monitor, args.web_port)
     except OSError as exc:
@@ -75,13 +87,13 @@ def main(argv=None):
     print("Room monitor ({} room): http://127.0.0.1:{}".format(
         args.profile, args.web_port), flush=True)
     try:
-        connection.start()
+        monitor.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
-        connection.stop()
+        monitor.stop()
     return 0
 
 

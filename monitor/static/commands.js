@@ -39,7 +39,8 @@ async function request(path, body) {
 }
 
 const command = (board, action, values = {}) =>
-  request("/api/command", { board, action, values });
+  // The room this page shows: refused if the monitor has since switched.
+  request("/api/command", { board, action, values, profile: shownRoom });
 
 // ---- building blocks for the controls
 
@@ -96,4 +97,4 @@ function disableCommands() {
 }
 
 document.getElementById("arm").addEventListener("click",
-  () => request("/api/arm", { armed: !armed }));
+  () => request("/api/arm", { armed: !armed, profile: shownRoom }));

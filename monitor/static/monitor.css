@@ -18,7 +18,17 @@ body {
 /* ---- the top bar: its height must not change as commands are sent */
 .top { position: sticky; top: 0; z-index: 1; margin: 0 -16px 12px; }
 /* The two rooms must never be mistaken for each other. */
-.banner { padding: 8px 16px; font-size: 16px; font-weight: 700; background: #555; color: #fff; }
+.banner {
+  display: flex; gap: 12px; align-items: center; padding: 8px 16px;
+  font-size: 16px; font-weight: 700; background: #555; color: #fff;
+}
+#banner-text { flex: 1; min-width: 0; }
+#rooms { display: flex; flex: none; }
+#rooms button { color: #fff; background: transparent; border-color: #fff; border-radius: 0; }
+#rooms button:first-child { border-radius: 7px 0 0 7px; }
+#rooms button:last-child { border-radius: 0 7px 7px 0; }
+#rooms button:not(:disabled):hover { color: #fff; border-color: #fff; background: rgb(255 255 255 / 18%); }
+#rooms button[aria-pressed=true] { color: #111; background: #fff; }
 .banner.virtual { background: #1f4fa3; }
 .banner.real {
   background: repeating-linear-gradient(45deg, #a31515, #a31515 18px, #8a0f0f 18px, #8a0f0f 36px);

@@ -6,7 +6,8 @@
 // A pulse or command is highlighted for this long.
 const RECENT_S = 3;
 let showAllEvents = false;
-const cards = {}; // board ID: its elements
+let cards = {}; // board ID: its elements
+let shownRoom = null; // the profile this page is showing
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -136,7 +137,10 @@ function banner(data) {
   const name = data.profile === "real" ? "REAL ROOM" : "Virtual room";
   const detail = data.connected ? `connected to ${data.host}`
     : `NOT CONNECTED: what is shown may be out of date. ${data.error || ""}`;
-  node.replaceChildren(name, el("small", { text: detail }));
+  document.getElementById("banner-text").replaceChildren(
+    name, el("small", { text: detail }));
+  document.querySelectorAll("#rooms button").forEach((button) => button.setAttribute(
+    "aria-pressed", String(button.dataset.profile === data.profile)));
   document.title = `${name} – room monitor`;
 }
 
@@ -166,7 +170,20 @@ function eventRows(events) {
   document.getElementById("events").replaceChildren(...rows);
 }
 
+// Nothing shown or typed for one room may carry over to the other.
+function changeRoom(profile) {
+  if (shownRoom && shownRoom !== profile) {
+    cards = {};
+    document.getElementById("boards").replaceChildren();
+    showAllEvents = false;
+    document.getElementById("all-events").textContent = "Show all kept events";
+    report("");
+  }
+  shownRoom = profile;
+}
+
 function show(data) {
+  changeRoom(data.profile);
   banner(data);
   const notice = document.getElementById("notice");
   notice.textContent = data.notice || "";
@@ -185,12 +202,16 @@ document.getElementById("all-events").addEventListener("click", async (event) =>
   }
 });
 
+document.querySelectorAll("#rooms button").forEach((button) => button.addEventListener(
+  "click", () => request("/api/profile", { profile: button.dataset.profile })));
+
 const stream = new EventSource("/api/events");
 stream.onmessage = (event) => show(JSON.parse(event.data));
 stream.onerror = () => { // the browser reconnects by itself
   disableCommands();
   const node = document.getElementById("banner");
   node.className = "banner";
-  node.textContent = "Monitor not responding: what is shown is out of date";
+  document.getElementById("banner-text").textContent =
+    "Monitor not responding: what is shown is out of date";
   document.querySelectorAll(".board").forEach((b) => b.classList.add("stale-data"));
 };
