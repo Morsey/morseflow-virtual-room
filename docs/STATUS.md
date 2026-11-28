@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor` and `monitor-commands` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands` and `monitor-page` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -31,14 +31,14 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
 - Control panel (spec 9.1), a web page that drives the virtual room. With the launcher running, start `python -m panel` and open `http://127.0.0.1:8765` (options: `--port`, `--web-port`, `--firmware`). It has every input except raw pin levels, all the faults, and the launcher controls.
-- Room monitor (spec 9.4): `python -m monitor`, or `--profile real` (tries `cmcm.local`, then `cmcm`), then open `http://127.0.0.1:8766`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. It can send output commands once armed (off at startup; disarms after 5 minutes without a command, or if the broker is lost).
+- Room monitor (spec 9.4): `python -m monitor`, or `--profile real` (tries `cmcm.local`, then `cmcm`), then open `http://127.0.0.1:8766`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. Its page shows one tile per prop, hiding unconfigured ports. It can send output commands once armed (off at startup; disarms after 5 minutes without a command, or if the broker is lost).
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
 Nothing.
 
-All 684 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker.
+All 686 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker.
 
 One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
@@ -118,3 +118,5 @@ Agreed while building the shims:
 - The monitor includes status refresh, with a warning that it drops the board's connection. It leaves out the cross drop, as spec 9.4's list does.
 - Confirmation is asked for switched 5V off, status refresh, saving a dial combination, and arming on the `real` profile.
 - Sequences and dial combinations are typed as JSON and checked before sending. Sequence steps with an explicit `pulses` list are not supported, nor are dial settings other than the combination.
+- The monitor page hides ports with nothing configured, judged from `state`: a plain output port with no `prop` or signal names. Ports used by the bookshelf or dial appear as those props.
+- Relay, switched 5V and status refresh sit in each board's header. The audio tile appears on boards that have props, since `state` does not say whether a board has a sound player.
