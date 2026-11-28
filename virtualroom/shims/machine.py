@@ -1,10 +1,13 @@
 """Fake of MicroPython's ``machine`` module, for running the firmware on a Mac.
 
-Only ``Pin``, ``Timer`` and ``I2C`` exist so far (spec section 2).
+Provides ``Pin``, ``Timer``, ``I2C``, ``UART`` and ``idle`` (spec section 2).
 Names starting ``sim_`` are for the simulator; the firmware never calls them.
 """
 
 import threading
+import time
+
+from sim_uart import UART  # noqa: F401  (the firmware imports it from here)
 
 AS5600_ADDRESS = 0x36  # doorknob dial angle sensor
 AS5600_ANGLE_REGISTER = 0x0C
@@ -74,6 +77,13 @@ class Pin:
 def reset_pins():
     """Simulator only: forget all pin state, so tests do not affect each other."""
     _pins.clear()
+
+
+def idle():
+    """Called once per pass of the firmware's main loop."""
+    # A short sleep stops each virtual board using a whole processor core, and
+    # gives timer threads a chance to run.
+    time.sleep(0.001)
 
 
 class Timer:
