@@ -10,7 +10,7 @@ from virtualroom.launcher import sim_channel
 from virtualroom.launcher.board_link import BoardLink
 from virtualroom.launcher.guard import UnsafeBroker
 from virtualroom.launcher.sim_channel import SimChannel
-from virtualroom.launcher.supervisor import supervise
+from virtualroom.launcher.supervisor import NoHooks, Supervisor
 
 ROOT = "morseflow-sim/prodigy/cmcm"
 
@@ -21,6 +21,10 @@ class FakeClient:
     def __init__(self):
         self.published, self.subscribed, self.connected_to = [], [], None
         self.connected = True
+        self.will = None
+
+    def will_set(self, topic, payload, qos=0, retain=False):
+        self.will = (topic, payload, qos, retain)
 
     def publish(self, topic, payload, qos=0, retain=False):
         self.published.append((topic, payload, qos, retain))
@@ -45,8 +49,10 @@ class FakeClient:
 def channel():
     result = SimChannel({"mb-001": ("prodigy", "cmcm")}, 1883, client=FakeClient())
     sent = []
-    result.links["mb-001"].send = lambda command: sent.append(command) or True
+    link = result.new_link("mb-001")
+    link.send = lambda command: sent.append(command) or True
     result.sent = sent
+    result.link = link
     return result
 
 
@@ -69,9 +75,11 @@ def test_guard_is_checked_before_connecting(channel, monkeypatch):
     assert channel.client.connected_to is None
 
 
-def test_subscribes_to_input_topics_only(channel):
+def test_subscribes_to_inputs_and_launcher_commands(channel):
     channel._on_connect(channel.client, None, None, 0, None)
-    assert channel.client.subscribed == [(ROOT + "/+/in/#", 1)]
+    assert channel.client.subscribed == [
+        (ROOT + "/+/in/#", 1), (ROOT + "/_launcher/cmd", 1)
+    ]
 
 
 def test_command_is_passed_to_the_board(channel):
@@ -94,6 +102,7 @@ def test_dial_command_has_no_number(channel):
         (ROOT + "/mb-001/in/rfid/3", True, "retained"),
         (ROOT + "/mb-099/in/rfid/3", False, "no board mb-099"),
         ("morseflow-sim/prodigy/other/mb-001/in/rfid/3", False, "no board mb-001"),
+        (ROOT + "/_launcher/cmd", True, "retained"),
         (ROOT + "/mb-001/in/dial/3", False, "unsupported"),
         (ROOT + "/mb-001/in/rfid", False, "unsupported"),
         (ROOT + "/mb-001/in/rfid/3/extra", False, "unsupported"),
@@ -115,37 +124,77 @@ def test_other_topics_are_ignored(channel, topic):
     assert channel.sent == [] and channel.client.published == []
 
 
-def test_command_for_a_stopped_board_is_logged(channel):
-    channel.links["mb-001"].send = lambda command: False
+@pytest.mark.parametrize("gone", ["pipe broken", "never started"])
+def test_command_for_a_stopped_board_is_logged(channel, gone):
+    if gone == "pipe broken":
+        channel.link.send = lambda command: False
+    else:
+        channel.board_stopped("mb-001")
     channel.handle(ROOT + "/mb-001/in/rfid/3", b"{}", False)
-    assert "has stopped" in log_entries(channel)[0]["reason"]
+    assert "not running" in log_entries(channel)[0]["reason"]
+
+
+def test_launcher_commands_are_passed_on(channel):
+    got = []
+    channel.on_command = lambda *command: got.append(command)
+    channel.handle(ROOT + "/_launcher/cmd", b'{"stop": "mb-001"}', False)
+    assert got == [("prodigy", "cmcm", ROOT + "/_launcher/cmd", '{"stop": "mb-001"}')]
 
 
 def test_view_is_published_retained(channel):
-    channel.on_reply("mb-001", {"view": {"rfid": {"3": "correct"}}})
+    channel.on_reply("mb-001", channel.link, {"view": {"rfid": {"3": "correct"}}})
     ((topic, payload, qos, retain),) = channel.client.published
     assert (topic, qos, retain) == (ROOT + "/mb-001/view/inputs", 1, True)
     assert json.loads(payload) == {"rfid": {"3": "correct"}}
 
 
 def test_board_rejection_is_logged(channel):
-    channel.on_reply("mb-001", {"error": "no port 9", "topic": "t"})
+    channel.on_reply("mb-001", channel.link, {"error": "no port 9", "topic": "t"})
     assert log_entries(channel) == [{"rejected": "t", "reason": "no port 9"}]
 
 
-def test_views_are_republished_on_reconnect(channel):
-    channel.on_reply("mb-001", {"view": {}})
+def test_stopped_board_loses_its_view_and_late_replies_are_ignored(channel):
+    old = channel.link
+    channel.on_reply("mb-001", old, {"view": {}})
+    channel.client.published.clear()
+    channel.board_stopped("mb-001")
+    channel.new_link("mb-001")
+    channel.on_reply("mb-001", old, {"view": {}})
+    assert channel.client.published == [(ROOT + "/mb-001/view/inputs", b"", 1, True)]
+
+
+def test_status_is_published_retained(channel):
+    channel.status_changed({"mb-001": {"running": True}})
+    ((topic, payload, qos, retain),) = channel.client.published
+    assert (topic, qos, retain) == (ROOT + "/_launcher/status", 1, True)
+    assert json.loads(payload) == {"boards": {"mb-001": {"running": True}}}
+
+
+def test_killed_launcher_leaves_no_status(channel):
+    channel.start()
+    assert channel.client.will == (ROOT + "/_launcher/status", b"", 1, True)
+
+
+def test_views_and_status_are_republished_on_reconnect(channel):
+    channel.on_reply("mb-001", channel.link, {"view": {}})
+    channel.status_changed({"mb-001": {"running": True}})
     channel.client.published.clear()
     channel._on_connect(channel.client, None, None, 0, None)
-    assert [t for t, *_ in channel.client.published] == [ROOT + "/mb-001/view/inputs"]
+    assert [t for t, *_ in channel.client.published] == [
+        ROOT + "/mb-001/view/inputs", ROOT + "/_launcher/status"
+    ]
 
 
-def test_stopping_clears_views_and_ignores_late_replies(channel):
-    channel.on_reply("mb-001", {"view": {}})
+def test_stopping_clears_retained_messages_and_ignores_late_replies(channel):
+    channel.on_reply("mb-001", channel.link, {"view": {}})
     channel.client.published.clear()
     channel.stop()
-    channel.on_reply("mb-001", {"view": {}})
-    assert channel.client.published == [(ROOT + "/mb-001/view/inputs", b"", 1, True)]
+    channel.on_reply("mb-001", channel.link, {"view": {}})
+    channel.status_changed({"mb-001": {"running": False}})
+    assert channel.client.published == [
+        (ROOT + "/mb-001/view/inputs", b"", 1, True),
+        (ROOT + "/_launcher/status", b"", 1, True),
+    ]
 
 
 # A stand-in board: answers one command, then ends.
@@ -161,10 +210,19 @@ def test_commands_and_replies_cross_the_pipes(tmp_path):
     replies = []
     link = BoardLink(replies.append)
     link.send({"n": 1})  # sent early, waits in the pipe
-    supervise([("one", [sys.executable, "-c", ECHO], tmp_path)], os.environ, {"one": link})
+
+    class Hooks(NoHooks):
+        def new_link(self, label):
+            return link
+
+    boards = Supervisor(
+        {"one": ([sys.executable, "-c", ECHO], tmp_path)}, os.environ, Hooks()
+    )
+    boards.start("one")
     end = time.monotonic() + 2
     while not replies and time.monotonic() < end:
         time.sleep(0.02)
     assert replies == [{"got": {"n": 1}}]
+    boards._running["one"].wait(timeout=2)
     assert link.send({"n": 2}) is False  # the board has gone
     link.close()

@@ -1,5 +1,6 @@
 """Runs the board processes: starts, labels, watches and stops them."""
 
+import queue
 import signal
 import subprocess
 import threading
@@ -19,40 +20,154 @@ def say(label, text):
         print("{} | {}".format(label, text), flush=True)
 
 
-def supervise(boards, env, links=None):
-    """Run until told to stop (KeyboardInterrupt) or until every board has ended.
+class ControlError(ValueError):
+    """A board cannot be started or stopped as asked."""
 
-    ``boards`` is a list of (label, command, working directory). ``links`` maps
-    a label to the BoardLink for its sim commands. Returns 1 if any board
-    stopped by itself, otherwise 0.
-    """
-    running, relays, failed = {}, [], []
-    try:
-        for label, command, work_dir in boards:
-            link = (links or {}).get(label)
-            running[label] = subprocess.Popen(
+
+class NoHooks:
+    """What the supervisor tells the sim channel; this version ignores it all."""
+
+    def new_link(self, label):
+        return None  # no sim command pipes
+
+    def board_stopped(self, label):
+        pass
+
+    def status_changed(self, status):
+        pass
+
+    def log(self, label, message):
+        pass
+
+
+class Supervisor:
+    """Only the thread in run() starts or stops processes. Others use submit()."""
+
+    def __init__(self, specs, env, hooks=None):
+        """``specs`` maps each board's label to (command, working directory)."""
+        self.specs = dict(specs)
+        self.env = env
+        self.hooks = hooks or NoHooks()
+        self.any_failed = False
+        self._running = {}
+        self._relays = {}
+        self._exit_codes = {}  # only for boards that stopped unexpectedly
+        self._requests = queue.Queue()
+
+    def run(self, labels):
+        """Start these boards and carry on until told to stop (KeyboardInterrupt).
+
+        Returns 1 if any board ever stopped by itself, otherwise 0.
+        """
+        try:
+            for label in labels:
+                self.start(label)
+            self._publish_status()
+            while True:
+                try:
+                    self._requests.get(timeout=0.2)()
+                except queue.Empty:
+                    pass
+                self._report_ended()
+        except KeyboardInterrupt:
+            self._stop_all()
+        finally:
+            # Whatever went wrong, never leave a board running on its own.
+            for process in self._running.values():
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+            for relay in self._relays.values():
+                relay.join(timeout=STOP_TIMEOUT_S)
+        return 1 if self.any_failed else 0
+
+    def submit(self, request):
+        """Ask for ``request()`` to be called on the run() thread."""
+        self._requests.put(request)
+
+    def status(self):
+        """Every board that can be started, plus any still running."""
+        result = {}
+        for label in sorted(set(self.specs) | set(self._running)):
+            result[label] = {"running": label in self._running}
+            if label in self._exit_codes:
+                result[label]["exit_code"] = self._exit_codes[label]
+        return result
+
+    def start(self, label):
+        if label not in self.specs:
+            raise ControlError("no board {}".format(label))
+        if label in self._running:
+            raise ControlError("{} is already running".format(label))
+        command, work_dir = self.specs[label]
+        # A new pipe every time: the last one closed with the old process.
+        link = self.hooks.new_link(label)
+        try:
+            # The firmware writes files here, such as doorknob_config.json.
+            work_dir.mkdir(parents=True, exist_ok=True)
+            self._running[label] = subprocess.Popen(
                 command + (link.child_args() if link else []),
                 pass_fds=link.child_fds if link else (),
-                cwd=work_dir, env=env, text=True, errors="replace",
+                cwd=work_dir, env=self.env, text=True, errors="replace",
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
-            if link:
-                link.started()
-            relays.append(_relay(label, running[label]))
-        while running:
-            time.sleep(0.2)
-            _report_ended(running, failed)
-    except KeyboardInterrupt:
-        _stop(running)
-    finally:
-        # Whatever went wrong, never leave a board running on its own.
-        for process in running.values():
+        except OSError as exc:
+            self.hooks.board_stopped(label)
+            raise ControlError("could not start {}: {}".format(label, exc))
+        if link:
+            link.started()
+        self._relays[label] = _relay(label, self._running[label])
+        self._exit_codes.pop(label, None)
+        self._publish_status()
+
+    def stop(self, label):
+        if label not in self._running:
+            raise ControlError("{} is not running".format(label))
+        process = self._running[label]
+        process.send_signal(signal.SIGINT)
+        _wait([process], STOP_TIMEOUT_S)
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        self._forget(label)
+
+    def restart(self, label):
+        if label not in self.specs:  # check before stopping anything
+            raise ControlError("no board {}".format(label))
+        if label in self._running:
+            self.stop(label)
+        self.start(label)
+
+    def _forget(self, label):
+        """Tidy up after a board process that has ended."""
+        del self._running[label]
+        self._relays.pop(label).join(timeout=STOP_TIMEOUT_S)
+        self.hooks.board_stopped(label)
+        self._publish_status()
+
+    def _report_ended(self):
+        # A crashed board is not restarted by itself; the others carry on.
+        for label, process in list(self._running.items()):
+            code = process.poll()
+            if code is not None:
+                self.any_failed = True
+                self._exit_codes[label] = code
+                self._forget(label)
+                message = "{} stopped unexpectedly (exit code {})".format(label, code)
+                say("launcher", message)
+                self.hooks.log(label, message)
+
+    def _publish_status(self):
+        self.hooks.status_changed(self.status())
+
+    def _stop_all(self):
+        say("launcher", "stopping {} board(s)".format(len(self._running)))
+        processes = list(self._running.values())
+        _wait(processes, OWN_STOP_TIMEOUT_S)
+        for process in processes:
             if process.poll() is None:
-                process.kill()
-                process.wait()
-        for relay in relays:
-            relay.join(timeout=STOP_TIMEOUT_S)
-    return 1 if failed else 0
+                process.send_signal(signal.SIGINT)
+        _wait(processes, STOP_TIMEOUT_S)
 
 
 def _relay(label, process):
@@ -67,29 +182,10 @@ def _relay(label, process):
     return thread
 
 
-def _report_ended(running, failed):
-    # A crashed board is not restarted; the others carry on.
-    for label, process in list(running.items()):
-        code = process.poll()
-        if code is not None:
-            del running[label]
-            failed.append(label)
-            say("launcher", "{} stopped unexpectedly (exit code {})".format(label, code))
-
-
-def _stop(running):
-    say("launcher", "stopping {} board(s)".format(len(running)))
-    _wait(running, OWN_STOP_TIMEOUT_S)
-    for process in running.values():
-        if process.poll() is None:
-            process.send_signal(signal.SIGINT)
-    _wait(running, STOP_TIMEOUT_S)
-
-
-def _wait(running, seconds):
+def _wait(processes, seconds):
     """Wait up to ``seconds`` in total, not per board."""
     deadline = time.monotonic() + seconds
-    for process in running.values():
+    for process in processes:
         try:
             process.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:

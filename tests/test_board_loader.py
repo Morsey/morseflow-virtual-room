@@ -93,7 +93,7 @@ def test_launcher_starts_nothing_if_any_board_is_bad(
     (root / "firmware").mkdir(parents=True)
     (root / "firmware" / "morseboard").symlink_to(firmware)
     started = []
-    monkeypatch.setattr(launcher, "supervise", lambda *args: started.append(args))
+    monkeypatch.setattr(launcher, "run_boards", lambda *args: started.append(args))
     assert launcher.main(boards + ["--firmware", str(root)]) == 2
     assert started == []
     assert message in capsys.readouterr().err

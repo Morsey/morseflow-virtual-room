@@ -313,3 +313,99 @@ def test_dial_combination_over_mqtt(broker, tmp_path):
         subscriber.wait()
     text = (tmp_path / "launcher.log").read_text()
     assert "Traceback" not in text and "stopped unexpectedly" not in text
+
+
+def test_boards_can_be_stopped_started_and_restarted(broker, tmp_path):
+    """The _launcher commands (spec 9.3)."""
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_001", "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def received(topic):
+        lines = (line.partition(" ") for line in log.read_text().split("\n")[:-1])
+        return [
+            json.loads(p) if p.startswith("{") else None
+            for t, _, p in lines if t == topic
+        ]
+
+    def latest(topic):
+        found = received(topic)
+        return found[-1] if found else None
+
+    def publish(topic, payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-t", topic,
+             "-m", json.dumps(payload)],
+            check=True,
+        )
+
+    status = SIM + "/_launcher/status"
+    command = SIM + "/_launcher/cmd"
+
+    def running(board):
+        found = latest(status)
+        return found["boards"][board]["running"] if found else None
+
+    def online(board, expected="online"):
+        found = latest("morseflow/prodigy/cmcm/{}/status".format(board))
+        return bool(found) and found["status"] == expected
+
+    def view(board):
+        return latest("{}/{}/view/inputs".format(SIM, board))
+
+    rfid = SIM + "/mb-001/in/rfid/3"
+    try:
+        wait_until(lambda: online("mb-001") and view("mb-001"))
+        assert set(latest(status)["boards"]) == {n.replace("_", "-") for n in ALL_BOARDS}
+        assert running("mb-001") is True and running("mb-005") is False
+        publish(rfid, {"state": "correct"})
+        wait_until(lambda: view("mb-001")["rfid"]["3"] == "correct")
+
+        publish(command, {"stop": "mb-001"})
+        wait_until(lambda: running("mb-001") is False and online("mb-001", "offline"))
+        wait_until(lambda: view("mb-001") is None)
+        publish(rfid, {"state": "wrong"})
+        wait_until(lambda: "not running" in latest(SIM + "/_launcher/log")["reason"])
+
+        publish(command, {"start": "mb-001"})
+        wait_until(lambda: running("mb-001") and online("mb-001"))
+        wait_until(lambda: view("mb-001"))
+        assert view("mb-001")["rfid"]["3"] == "no_card"  # back to the defaults
+
+        offline_before = len(received("morseflow/prodigy/cmcm/mb-001/status"))
+        publish(command, {"restart": "mb-001"})
+        wait_until(lambda: len(received("morseflow/prodigy/cmcm/mb-001/status"))
+                   >= offline_before + 2)
+        wait_until(lambda: online("mb-001") and view("mb-001"))
+        publish(rfid, {"state": "correct"})
+        wait_until(lambda: view("mb-001")["rfid"]["3"] == "correct")
+
+        publish(command, {"start": "mb-005"})  # not launched at the start
+        wait_until(lambda: running("mb-005") and online("mb-005"))
+
+        for board in ("mb-001", "mb-005"):
+            publish(command, {"stop": board})
+        wait_until(lambda: not running("mb-001") and not running("mb-005"))
+        assert launcher.poll() is None  # still there with nothing running
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+        wait_until(lambda: latest(status) is None)  # status cleared
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+    with pytest.raises(ProcessLookupError):
+        os.killpg(launcher.pid, 0)
+    text = (tmp_path / "launcher.log").read_text()
+    assert "Traceback" not in text and "stopped unexpectedly" not in text

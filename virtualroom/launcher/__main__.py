@@ -6,10 +6,11 @@ import signal
 import sys
 from pathlib import Path
 
-from virtualroom.launcher.board_loader import board_ids, board_roots, list_boards
+from virtualroom.launcher.board_loader import board_ids, load_catalogue
+from virtualroom.launcher.control import Control
 from virtualroom.launcher.guard import BROKER_HOST, UnsafeBroker, check_broker
 from virtualroom.launcher.sim_channel import SimChannel
-from virtualroom.launcher.supervisor import say, supervise
+from virtualroom.launcher.supervisor import Supervisor, say
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_FIRMWARE = REPO.parent / "MorseFlow"
@@ -37,39 +38,47 @@ def board_command(board, firmware_dir, port):
     ]
 
 
+def board_specs(catalogue, firmware_dir, port):
+    """How to run each board: {board ID: (command, working directory)}."""
+    specs = {}
+    for board_id, (name, _site, _room) in catalogue.items():
+        work_dir = RUN_DIR / name.replace("_", "-")
+        specs[board_id] = (board_command(name, firmware_dir, port), work_dir)
+    return specs
+
+
 def main(argv=None):
     args = parse_args(argv)
     firmware_dir = args.firmware.resolve() / "firmware" / "morseboard"
     # Everything is checked before the first board starts.
     try:
         check_broker(BROKER_HOST, args.port)
-        names = args.boards or list_boards(firmware_dir)
-        if not names:
-            raise ValueError("no board configs found in {}".format(firmware_dir))
-        ids = board_ids(firmware_dir, names, args.port)
+        chosen = board_ids(firmware_dir, args.boards, args.port)
+        catalogue = load_catalogue(firmware_dir, args.port)
     except (UnsafeBroker, ValueError) as exc:
         print("[launcher] refusing to start: {}".format(exc), file=sys.stderr)
         return 2
+    # With no names, every board is started.
+    labels = list(chosen.values()) if args.boards else list(catalogue)
+    return run_boards(catalogue, labels, firmware_dir, args.port)
 
-    boards = []
-    for name, board_id in ids.items():
-        # The firmware writes files here, such as doorknob_config.json.
-        work_dir = RUN_DIR / name.replace("_", "-")
-        work_dir.mkdir(parents=True, exist_ok=True)
-        command = board_command(name, firmware_dir, args.port)
-        boards.append((board_id, command, work_dir))
 
+def run_boards(catalogue, labels, firmware_dir, port):
+    """Run until Ctrl-C. Any board in the catalogue can be started meanwhile."""
     # PYTHONUNBUFFERED shows each board's log as it happens.
     env = dict(os.environ, PYTHONPATH=str(REPO), PYTHONUNBUFFERED="1")
     # Treat "kill" like Ctrl-C, so boards are not left running on their own.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     signal.signal(signal.SIGINT, signal.default_int_handler)
+    rooms = {board: (site, room) for board, (_, site, room) in catalogue.items()}
+    channel = SimChannel(rooms, port)
+    supervisor = Supervisor(board_specs(catalogue, firmware_dir, port), env, channel)
+    channel.on_command = Control(supervisor, channel).handle
     say("launcher", "starting {} board(s) on {}:{}".format(
-        len(boards), BROKER_HOST, args.port))
-    channel = SimChannel(board_roots(firmware_dir, ids, args.port), args.port)
+        len(labels), BROKER_HOST, port))
     try:
         channel.start()
-        return supervise(boards, env, channel.links)
+        return supervisor.run(labels)
     finally:
         channel.stop()
 

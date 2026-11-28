@@ -66,12 +66,25 @@ def board_ids(firmware_dir, boards, port):
     return ids
 
 
-def board_roots(firmware_dir, ids, port):
-    """Map each board ID to its (site, room), which are part of its topics."""
-    roots = {}
-    for board, board_id in ids.items():
-        config = load_board_config(firmware_dir, board, port)
-        # The firmware's own defaults, for configs that do not set them.
+def load_catalogue(firmware_dir, port):
+    """Every board that exists: {board ID: (config name, site, room)}.
+
+    Raises ValueError if there are none, any config cannot be loaded, or two
+    boards share an ID.
+    """
+    names = list_boards(firmware_dir)
+    if not names:
+        raise ValueError("no board configs found in {}".format(firmware_dir))
+    catalogue = {}
+    for name in names:
+        try:
+            config = load_board_config(firmware_dir, name, port)
+        except Exception as exc:  # a config is Python, so anything can go wrong
+            raise ValueError("cannot load {}: {!r}".format(name, exc))
+        # The firmware's own defaults, for configs that do not set these.
+        board_id = getattr(config, "BOARD_ID", "mb-unconfigured")
+        if board_id in catalogue:
+            raise ValueError("more than one board has the ID {}".format(board_id))
         site = getattr(config, "SITE", "prodigy")
-        roots[board_id] = (site, getattr(config, "ROOM", "cmcm"))
-    return roots
+        catalogue[board_id] = (name, site, getattr(config, "ROOM", "cmcm"))
+    return catalogue
