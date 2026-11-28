@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel` and `room-monitor` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor` and `monitor-commands` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -31,20 +31,18 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
 - Control panel (spec 9.1), a web page that drives the virtual room. With the launcher running, start `python -m panel` and open `http://127.0.0.1:8765` (options: `--port`, `--web-port`, `--firmware`). It has every input except raw pin levels, all the faults, and the launcher controls.
-- Room monitor (spec 9.4), view only: `python -m monitor`, or `--profile real` (tries `cmcm.local`, then `cmcm`), then open `http://127.0.0.1:8766`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. It has no way to publish.
+- Room monitor (spec 9.4): `python -m monitor`, or `--profile real` (tries `cmcm.local`, then `cmcm`), then open `http://127.0.0.1:8766`. A broker login, if ever needed, comes from `MONITOR_MQTT_USERNAME` and `MONITOR_MQTT_PASSWORD`. It can send output commands once armed (off at startup; disarms after 5 minutes without a command, or if the broker is lost).
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `monitor-commands`, not pushed or merged. It adds output commands to the room monitor (spec 9.4): latch locks, knockers and LEDs, sequences, candles, clock numbers, audio, generic outputs, switched 5V, relay, status refresh and the dial.
+Nothing.
 
-Commands need the monitor to be armed (off at startup; disarms after 5 minutes without a command, or if the broker is lost). Only boards showing online take them.
-
-All 684 tests passed on `monitor-commands`, including each kind of command acting on the virtual boards. The page was checked by hand in a browser against a temporary local broker, and one command was tried against the Mosquitto on this Mac.
+All 684 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker.
 
 One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
-**The monitor has never connected to the real broker.** Nothing has been tested against real hardware.
+**The monitor has never connected to the real broker in testing here.** Nothing has been tested against real hardware.
 
 Not yet built:
 
