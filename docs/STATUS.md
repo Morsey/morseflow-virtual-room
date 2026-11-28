@@ -18,7 +18,7 @@ Merged into `main` (`e5ce798`, pull requests [1](https://github.com/Morsey/morse
 
 ## In progress
 
-Current branch: `input-defaults`, not pushed or merged. It adds:
+Current branch: `input-defaults`, pushed to GitHub and not yet merged. It adds:
 
 - input defaults at launch (spec 9.3): RFID `no_card`, switches inactive, candle sensors idle
 - the bookshelf wiring model (spec 7.3), with all books `in` at the start
