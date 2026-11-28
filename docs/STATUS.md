@@ -24,7 +24,7 @@ Merged into `main` (`a90078c`, pull requests [1](https://github.com/Morsey/morse
 
 ## In progress
 
-Current branch: `dial-animation`, not pushed or merged. It adds the animated doorknob dial (spec 7.2 and 9.3):
+Current branch: `dial-animation`, pushed to GitHub and not yet merged. It adds the animated doorknob dial (spec 7.2 and 9.3):
 
 ```
 mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-006/in/dial -m '{"angle_degrees": 330, "direction": "ccw"}'
