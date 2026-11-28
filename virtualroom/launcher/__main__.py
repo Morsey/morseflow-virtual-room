@@ -6,8 +6,9 @@ import signal
 import sys
 from pathlib import Path
 
-from virtualroom.launcher.board_loader import board_ids, list_boards
+from virtualroom.launcher.board_loader import board_ids, board_roots, list_boards
 from virtualroom.launcher.guard import BROKER_HOST, UnsafeBroker, check_broker
+from virtualroom.launcher.sim_channel import SimChannel
 from virtualroom.launcher.supervisor import say, supervise
 
 REPO = Path(__file__).resolve().parents[2]
@@ -65,7 +66,12 @@ def main(argv=None):
     signal.signal(signal.SIGINT, signal.default_int_handler)
     say("launcher", "starting {} board(s) on {}:{}".format(
         len(boards), BROKER_HOST, args.port))
-    return supervise(boards, env)
+    channel = SimChannel(board_roots(firmware_dir, ids, args.port), args.port)
+    try:
+        channel.start()
+        return supervise(boards, env, channel.links)
+    finally:
+        channel.stop()
 
 
 if __name__ == "__main__":

@@ -66,11 +66,11 @@ def broker(tmp_path):
 
 @pytest.fixture
 def messages(broker, tmp_path):
-    """A function returning every (topic, payload) the broker has passed on."""
+    """A function returning every (topic, payload) seen on the board topics."""
     log = tmp_path / "messages.txt"
     with log.open("w") as output:
         subscriber = subprocess.Popen(
-            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "morseflow/#"],
             stdout=output,
         )
 
@@ -153,3 +153,91 @@ def test_boards_run_obey_a_command_and_stop(broker, messages, tmp_path, argument
         assert "{} | [mqtt] connected and subscribed".format(board_id) in log_text
     assert "stopped unexpectedly" not in log_text
     assert sorted(str(p) for p in FIRMWARE.rglob("*")) == before
+
+
+SIM = "morseflow-sim/prodigy/cmcm"
+
+
+def test_inputs_can_be_changed_over_mqtt(broker, tmp_path):
+    """Publish to the sim channel, then see the firmware's own event (spec 9.3)."""
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_001", "mb_006",
+             "mb_010", "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def received(topic):
+        """Every payload seen on a topic. An empty payload becomes None."""
+        found = []
+        for line in log.read_text().split("\n")[:-1]:
+            seen, _, payload = line.partition(" ")
+            if seen == topic:
+                # mosquitto_sub shows an empty payload as "(null)".
+                empty = payload in ("", "(null)")
+                found.append(None if empty else json.loads(payload))
+        return found
+
+    def view(board):
+        found = received("{}/{}/view/inputs".format(SIM, board))
+        return found[-1] if found else None
+
+    def publish(topic, payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-t", topic,
+             "-m", payload],
+            check=True,
+        )
+
+    def event(board, kind, **expected):
+        topic = "morseflow/prodigy/cmcm/{}/event".format(board)
+        return lambda: any(
+            e["event"] == kind and expected.items() <= e["data"].items()
+            for e in received(topic)
+        )
+
+    try:
+        for board in ("mb-001", "mb-006", "mb-010"):
+            wait_until(lambda: view(board))
+            status = "morseflow/prodigy/cmcm/{}/status".format(board)
+            wait_until(lambda: received(status))
+        wait_until(lambda: view("mb-006")["books"]["4"] == "in")
+        time.sleep(1)  # let the bookshelf finish its first scan, and ToF start
+
+        changes = [
+            ("mb-001/in/rfid/3", '{"state": "correct"}', "rfid", {"port": 3, "rfid": "correct"}),
+            ("mb-001/in/candle/1", '{"sensor_active": true}', "candle", {"port": 1, "sensor_active": True}),
+            ("mb-006/in/book/4", '{"state": "out"}', "bookshelf", {"book": 4, "state": "out"}),
+            ("mb-010/in/switch/8", '{"active": true}', "switch", {"port": 8, "active": True}),
+            ("mb-010/in/tof/1", '{"distance_mm": 120}', "tof", {"port": 1, "distance_mm": 120}),
+        ]
+        for topic, payload, kind, expected in changes:
+            publish("{}/{}".format(SIM, topic), payload)
+            wait_until(event(topic.split("/")[0], kind, **expected))
+        wait_until(lambda: view("mb-001")["rfid"]["3"] == "correct")
+        wait_until(lambda: view("mb-010")["tof"]["1"] == 120)
+
+        before = view("mb-001")
+        publish(SIM + "/mb-001/in/rfid/1", '{"state": "correct"}')  # a candle port
+        publish(SIM + "/mb-099/in/rfid/1", '{"state": "correct"}')  # no such board
+        wait_until(lambda: len(received(SIM + "/_launcher/log")) == 2)
+        assert view("mb-001") == before
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+        for board in ("mb-001", "mb-006", "mb-010"):
+            wait_until(lambda: view(board) is None)  # retained view cleared
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+    text = (tmp_path / "launcher.log").read_text()
+    assert "Traceback" not in text and "stopped unexpectedly" not in text

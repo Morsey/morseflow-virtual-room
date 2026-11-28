@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (`e5ce798`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) and [2](https://github.com/Morsey/morseflow-virtual-room/pull/2)):
+Merged into `main` (`86bb858`, pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1), [2](https://github.com/Morsey/morseflow-virtual-room/pull/2) and [3](https://github.com/Morsey/morseflow-virtual-room/pull/3)):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -14,26 +14,35 @@ Merged into `main` (`e5ce798`, pull requests [1](https://github.com/Morsey/morse
   python -m virtualroom.launcher mb_001 mb_006
   ```
   It always uses the broker on `localhost` (options: `--port`, `--firmware`). Each board keeps its files in `run/<board_id>/`. Ctrl-C stops them all.
+- Input defaults at launch (spec 9.3) and the bookshelf wiring model (spec 7.3).
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `input-defaults`, pushed to GitHub and not yet merged. It adds:
+Current branch: `sim-inputs`, pushed to GitHub and not yet merged. It adds changing inputs over MQTT while boards run (spec 9.3):
 
-- input defaults at launch (spec 9.3): RFID `no_card`, switches inactive, candle sensors idle
-- the bookshelf wiring model (spec 7.3), with all books `in` at the start
-- `inputs.py`, which can set RFID, switch, candle and book inputs by meaning inside a board process
+- RFID, switches, candles, books, ToF and raw port levels, on `morseflow-sim/<site>/<room>/<board_id>/in/...`
+- rejected commands reported on `.../_launcher/log`
+- each board's current inputs, retained on `.../<board_id>/view/inputs`
+- a new library, `paho-mqtt`, used by the launcher: `.venv/bin/pip install -r requirements.txt`
 
-All 242 tests passed on `input-defaults`. These include the real firmware hardware code on all ten board configs: at the defaults nothing is active, and each changed RFID, switch, candle and book input produced the matching event.
+For example:
 
-All ten boards were also run by hand against the Mosquitto on this Mac: candle sensors and switches were inactive, RFID readers showed `no_card`, and books showed `in`. Their retained messages were cleared afterwards.
+```
+mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-001/in/rfid/3 -m '{"state": "correct"}'
+```
 
-Inputs cannot yet be changed while a board is running, and nothing has been tested against real hardware.
+It is in two commits: the board-side commands (`430b443`) and the MQTT connection (`65e10bf`).
+
+All 304 tests passed on `sim-inputs`, including an end-to-end test that changes inputs over a temporary local broker and checks the board events. The same was tried by hand against the Mosquitto on this Mac, and retained messages were cleared afterwards.
+
+Nothing has been tested against real hardware.
 
 Not yet built:
 
-- sim control channel (spec 9.3): changing inputs over MQTT, the animated dial and restarting boards
-- fault injection (spec 9.2)
+- the dial over MQTT, animated (spec 7.2, `in/dial`)
+- launcher control: start, stop, restart and status (spec 9.3)
+- fault injection (spec 9.2 and 9.3)
 - control panel and room monitor
 - `exclusions.yaml` and the drift check (spec 10)
 
@@ -49,6 +58,8 @@ Not yet built:
 - Is timer lateness acceptable for the latch locks in practice? In the throwaway script, MB-003 pulses measured 25.2 to 26.4 ms against its 25 ms cap.
 - If the launcher itself is force-killed (`kill -9`), the board processes keep running and must be stopped separately.
 - Nothing stops a second launcher starting the same boards; they would keep disconnecting each other.
+- A sim command published as retained while the launcher is running is applied, because the broker does not mark it as retained then. It is rejected the next time a launcher starts.
+- If the launcher is force-killed, the retained `view/inputs` messages stay on the broker.
 
 ## Decisions since the spec
 
@@ -71,3 +82,8 @@ Agreed while building the shims:
 - Each board process calls `gc.freeze()` after loading, so the firmware's `gc.collect()` on every loop does not use about half a processor core per board.
 - `inputs.py` can set every input state now, not only the defaults, for the sim channel to reuse.
 - A switch is driven to its inactive level whatever its pull setting.
+- The launcher passes sim commands to each board process over private pipes; the firmware's MQTT connection is untouched. The launcher connects to `127.0.0.1`.
+- `view/inputs` lists every input the board has. Keys are the port (`"8"`), or port and signal for a dual switch (`"7a"`); candles are under `"candle"`; out of range shows as `"out_of_range"`.
+- Raw `in/port` levels are allowed on any port not reserved, and appear under `"port"` until a normal command replaces them.
+- Retained sim commands are rejected. Unknown payload keys are rejected.
+- The launcher clears the retained views when it stops, and keeps trying if the broker is not running.
