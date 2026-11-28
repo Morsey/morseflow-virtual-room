@@ -53,7 +53,10 @@ def test_listens_only_on_this_machine(web):
     assert web.server.server_address[0] == "127.0.0.1"
 
 
-@pytest.mark.parametrize("path", ["/", "/monitor.js", "/commands.js", "/monitor.css"])
+@pytest.mark.parametrize(
+    "path",
+    ["/", "/monitor.js", "/commands.js", "/icons.js", "/tiles.js", "/monitor.css"],
+)
 def test_pages(web, path):
     response = web.request("GET", path)
     assert response.status == 200

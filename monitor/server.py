@@ -16,6 +16,8 @@ PAGES = {
     "/monitor.css": ("monitor.css", "text/css"),
     "/monitor.js": ("monitor.js", "text/javascript"),
     "/commands.js": ("commands.js", "text/javascript"),
+    "/icons.js": ("icons.js", "text/javascript"),
+    "/tiles.js": ("tiles.js", "text/javascript"),
 }
 MAX_BODY = 20_000
 REFRESH_S = 0.5  # how often an open page is updated

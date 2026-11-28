@@ -1,10 +1,12 @@
-// The room monitor (spec 9.4): shows what the boards publish. The command
-// controls are in commands.js. Text from the room is only set with textContent.
+// The room monitor (spec 9.4): shows what the boards publish. Boards are built
+// once and then updated in place, so nothing moves while commands are sent. Text
+// from the room is only ever set with textContent.
 "use strict";
 
 // A pulse or command is highlighted for this long.
 const RECENT_S = 3;
 let showAllEvents = false;
+const cards = {}; // board ID: its elements
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -16,145 +18,114 @@ function el(tag, attributes = {}, ...children) {
   return node;
 }
 
-function chip(text, lit = false, alert = false) {
-  const kind = "chip" + (lit ? " lit" : "") + (alert ? " alert" : "");
-  return el("span", { class: kind, text: String(text) });
-}
-
-function row(name, detail, ...parts) {
-  const title = el("span", { class: "name", text: name });
-  if (detail) title.append(el("small", { text: String(detail) }));
-  return el("div", { class: "row" }, title, ...parts);
-}
-
-function swatch(colour) {
-  const node = el("span", { class: "swatch", title: `colour ${colour}` });
-  if (Array.isArray(colour)) node.style.backgroundColor = `rgb(${colour.join(",")})`;
-  return node;
-}
-
-// ---- ports, by the mode each one reports
-
-function clockFace(port) {
-  const face = el("div", { class: "clock" });
-  const on = new Set(port.numbers_on || []);
-  for (let n = 1; n <= 12; n++) {
-    const mark = el("span", { text: String(n) });
-    const radians = (n * Math.PI) / 6;
-    mark.style.left = `${60 + 48 * Math.sin(radians)}px`;
-    mark.style.top = `${60 - 48 * Math.cos(radians)}px`;
-    const lit = port.mode === "test_flash" ? port.current_pixel === n : on.has(n);
-    if (lit && Array.isArray(port.color)) {
-      mark.style.backgroundColor = `rgb(${port.color.join(",")})`;
-      mark.style.color = "#fff";
-    }
-    face.append(mark);
-  }
-  return face;
-}
-
-const distance = (sensor) =>
-  sensor.distance_mm === null || sensor.distance_mm === undefined
-    ? "–" : `${sensor.distance_mm} mm`;
-
-const PORT_VIEWS = {
-  output: (p) => ["a", "b"].map((s) => chip(
-    `${p["signal_" + s] || s.toUpperCase()} ${p[s] ? "high" : "low"}` +
-    (p[s + "_pulse_active"] ? " (pulse)" : ""), p[s])),
-  rfid_input: (p) => [chip(p.rfid, p.rfid === "correct",
-    p.rfid === "wrong" || p.rfid === "invalid")],
-  switch_input: (p) => [chip(p.active ? "active" : "inactive", p.active)],
-  dual_switch_input: (p) => (p.inputs || []).map((i) => chip(
-    `${i.prop || i.signal}: ${i.active ? "active" : "inactive"}`, i.active)),
-  candle: (p) => [chip(p.candle_on ? "candle on" : "candle off", p.candle_on),
-    chip(p.sensor_active ? "sensor active" : "sensor idle", p.sensor_active)],
-  cross_drop: (p) => [
-    chip(p.solenoid_pulse_active ? "dropping" : "solenoid off", p.solenoid_pulse_active),
-    chip(`reed ${p.reed && p.reed.active ? "active" : "inactive"}`, p.reed && p.reed.active)],
-  demon_knocker: (p) => [
-    chip(p.solenoid_on ? "knocking" : "still", p.solenoid_on), swatch(p.pixel)],
-  latch_locks: (p) => (p.locks || []).map((l) => chip(
-    `lock ${l.lock}${l.open_pulse_active ? " opening" : ""}`, l.open_pulse_active)),
-  tof: (p) => [chip(p.status, false, p.status === "error"), chip(distance(p)),
-    chip(p.near ? "near" : "not near", p.near)],
-  reserved: (p) => [el("span", { class: "muted", text: `used by ${p.owner}` })],
-};
-
-function portRow(number, port) {
-  if (!port || typeof port !== "object") return row(`Port ${number}`, "", chip("?"));
-  let parts;
-  if ("pixel_count" in port && "numbers_on" in port) {
-    parts = [clockFace(port), el("span", { class: "muted", text: port.mode })];
-  } else if (PORT_VIEWS[port.mode]) {
-    parts = PORT_VIEWS[port.mode](port);
-  } else {
-    parts = [el("span", { class: "muted", text: JSON.stringify(port) })];
-  }
-  const names = [port.prop, port.sensor].filter((x) => typeof x === "string");
-  return row(`Port ${number}`, [...new Set(names)].join(", "), ...parts);
-}
-
 // ---- one card per board
-
-function extras(state, board) {
-  const parts = [];
-  if (state.demon_seals && (state.demon_seals.readers || []).length) {
-    const all = state.demon_seals.all_correct;
-    parts.push(row("RFID readers", "", chip(all ? "all correct" : "not all correct", all)));
-  }
-  if (state.bookshelf) {
-    const books = (state.bookshelf.books || []).map((b) => chip(
-      `${b.book}: ${b.state}`, b.state === "out", b.state === "both"));
-    parts.push(row("Bookshelf", state.bookshelf.ready ? "" : "not ready", ...books));
-  }
-  const knob = state.doorknob;
-  if (knob) {
-    parts.push(row("Dial", knob.error || "",
-      chip(knob.angle_degrees === null ? "–" : `${knob.angle_degrees}°`),
-      chip(`step ${knob.step_index} of ${knob.step_count}`),
-      chip(knob.solved ? "solved" : "not solved", knob.solved)));
-  }
-  if (state.sequence && state.sequence.active) {
-    parts.push(row("Sequence", "", chip(`step ${state.sequence.step_index + 1}`, true)));
-  }
-  const { track, volume } = board.audio;
-  if (track !== null || volume !== null) {
-    parts.push(row("Audio", volume === null ? "" : `volume ${volume}`,
-      chip(track === null ? "stopped" : `playing track ${track}`, track !== null)));
-  }
-  return parts;
-}
 
 const HEALTH_CLASS = { online: "good", stale: "warn", "waiting for heartbeat": "warn" };
 
-function boardCard(id, board, connected) {
-  const head = el("div", { class: "head" }, el("h2", { text: id }),
-    el("span", { class: `health ${HEALTH_CLASS[board.health] || "bad"}`, text: board.health }));
+function controlSet(...children) {
+  return el("fieldset", { class: "controls", disabled: "" }, ...children);
+}
+
+function buildTile(tile) {
+  const label = el("div", { class: "name" }, el("strong", { text: tile.name }));
+  const small = [tile.port ? `port ${tile.port}` : "", tile.note || ""]
+    .filter(Boolean).join(" · ");
+  if (small) label.append(el("small", { text: small }));
+  const status = el("div", { class: "status" });
+  const node = el("div", { class: "tile" + (tile.wide ? " wide" : "") }, label, status);
+  const controls = tile.controls ? tile.controls() : [];
+  const more = tile.more ? tile.more() : [];
+  if (controls.length || more.length) {
+    const box = controlSet(el("div", { class: "buttons" }, ...controls));
+    if (more.length) {
+      box.append(el("details", {}, el("summary", { text: "more" }),
+        el("div", { class: "buttons" }, ...more)));
+    }
+    node.append(box);
+  }
+  return { node, status, render: tile.status };
+}
+
+// The relay, switched 5V and status refresh belong to the board, not to a prop.
+function boardControls(board, state) {
+  const pair = (name, label, action) => {
+    const state_ = el("span", { class: "indicator off" }, el("i"),
+      el("span", { text: label }));
+    return { state: state_, node: el("span", { class: "group" }, state_,
+      controlSet(
+        btn("up", `${label} on`, () => command(board, action, { enabled: true }), "On"),
+        btn("down", `${label} off`, () => command(board, action, { enabled: false }),
+          "Off"))) };
+  };
+  const power = state.prop_5v_enabled === null ? null : pair("power", "5V", "power");
+  const relay = pair("relay", "Relay", "relay");
+  const refresh = controlSet(btn("refresh", "Ask the board for its status",
+    () => command(board, "status")));
+  return {
+    node: el("div", { class: "board-controls" }, power && power.node, relay.node, refresh),
+    update: (now) => {
+      if (power) power.state.className =
+        `indicator ${now.prop_5v_enabled ? "on" : "off"}`;
+      relay.state.className = `indicator ${now.relay_enabled ? "on" : "off"}`;
+    },
+  };
+}
+
+function createCard(id) {
+  const health = el("span", { class: "health" });
+  const facts = el("span", { class: "facts" });
+  const body = el("div");
+  const activity = el("ul", { class: "activity" });
+  const node = el("article", { class: "board", id },
+    el("div", { class: "head" }, el("h2", { text: id }), health, facts), body, activity);
+  return { node, health, facts, body, activity, layout: null, tiles: [], board: null };
+}
+
+// What decides which tiles a board has: they are rebuilt only if this changes.
+function layoutOf(state, tiles) {
+  return JSON.stringify([state.prop_5v_enabled === null,
+    tiles.map((t) => [t.id, t.name, t.note, t.port])]);
+}
+
+function updateBody(card, id, board) {
+  const state = board.state;
+  if (!state) return;
+  const tiles = describeBoard(id, state);
+  const layout = layoutOf(state, tiles);
+  if (layout !== card.layout) {
+    card.layout = layout;
+    card.board = boardControls(id, state);
+    card.tiles = tiles.map(buildTile);
+    card.body.replaceChildren(card.board.node, ...card.tiles.map((t) => t.node));
+  }
+  card.board.update(state);
+  for (const tile of card.tiles) {
+    tile.status.replaceChildren(...tile.render(state, board).filter(Boolean));
+  }
+}
+
+function updateCard(card, id, board, data) {
+  card.health.textContent = board.health;
+  card.health.className = `health ${HEALTH_CLASS[board.health] || "bad"}`;
   const facts = [];
   if (board.heartbeat_age !== null) facts.push(`heartbeat ${board.heartbeat_age} s ago`);
   if (board.status && board.status.ip) facts.push(board.status.ip);
   if (!board.expected) facts.push("not in the firmware list");
-  head.append(el("span", { class: "muted", text: facts.join(" · ") }));
-
+  card.facts.textContent = facts.join(" · ");
+  card.facts.title = card.facts.textContent;
   // Dimmed when what is shown may no longer be true.
-  const old = !connected || board.health === "offline";
-  const card = el("article", { class: "board" + (old ? " stale-data" : ""), id }, head);
-  const state = board.state;
-  if (state) {
-    const power = state.prop_5v_enabled;
-    card.append(row("Board", "",
-      chip(power === null ? "5V not switched" : power ? "5V on" : "5V off", power),
-      chip(state.relay_enabled ? "relay on" : "relay off", state.relay_enabled)));
-    for (let n = 1; n <= 8; n++) card.append(portRow(n, (state.ports || {})[n]));
-    card.append(...extras(state, board));
-  }
-  if (board.activity.length) {
-    card.append(el("h3", { text: "Recent pulses and commands" }), el("ul", {},
-      ...board.activity.map((a) => el("li", {
-        class: a.age < RECENT_S ? "recent" : "",
-        text: `${a.text} (${Math.round(a.age)} s ago)` }))));
-  }
-  return card;
+  card.node.classList.toggle("stale-data",
+    !data.connected || board.health === "offline");
+  updateBody(card, id, board);
+  const lines = board.activity.map((a) => el("li", {
+    class: a.age < RECENT_S ? "recent" : "", title: a.text,
+    text: `${Math.round(a.age)} s · ${a.text}` }));
+  if (!lines.length) lines.push(el("li", { text: "No recent pulses or commands" }));
+  card.activity.replaceChildren(...lines);
+  const allowed = data.connected && data.armed_seconds !== null &&
+    board.health === "online";
+  card.node.querySelectorAll("fieldset.controls").forEach(
+    (set) => { set.disabled = !allowed; });
 }
 
 // ---- the page
@@ -162,11 +133,29 @@ function boardCard(id, board, connected) {
 function banner(data) {
   const node = document.getElementById("banner");
   node.className = `banner ${data.profile}`;
-  const title = data.profile === "real" ? "REAL ROOM" : "Virtual room";
+  const name = data.profile === "real" ? "REAL ROOM" : "Virtual room";
   const detail = data.connected ? `connected to ${data.host}`
     : `NOT CONNECTED: what is shown may be out of date. ${data.error || ""}`;
-  node.replaceChildren(title, el("small", { text: detail }));
-  document.title = `${title} – room monitor`;
+  node.replaceChildren(name, el("small", { text: detail }));
+  document.title = `${name} – room monitor`;
+}
+
+function showBoards(data) {
+  const main = document.getElementById("boards");
+  Object.entries(data.boards).forEach(([id, board], position) => {
+    if (!cards[id]) {
+      cards[id] = createCard(id);
+      main.insertBefore(cards[id].node, main.children[position] || null);
+    }
+    // A board that sends something unexpected must not stop the whole page.
+    try {
+      updateCard(cards[id], id, board, data);
+    } catch (error) {
+      cards[id].layout = null;
+      cards[id].body.replaceChildren(
+        el("p", { text: `Cannot show this board: ${error.message}` }));
+    }
+  });
 }
 
 function eventRows(events) {
@@ -175,31 +164,6 @@ function eventRows(events) {
     el("td", { text: e.board }), el("td", { text: e.event }),
     el("td", { text: JSON.stringify(e.data) })));
   document.getElementById("events").replaceChildren(...rows);
-}
-
-// A board that sends something unexpected must not blank the whole page.
-function safeCard(id, board, connected) {
-  try {
-    return boardCard(id, board, connected);
-  } catch (error) {
-    return el("article", { class: "board", id }, el("h2", { text: id }),
-      el("p", { text: `Cannot show this board: ${error.message}` }));
-  }
-}
-
-// Each board is a column: readings, redrawn every time, above its command
-// controls, which stay put so that typing is not interrupted.
-function showBoards(data) {
-  const main = document.getElementById("boards");
-  Object.entries(data.boards).forEach(([id, board], position) => {
-    let column = document.getElementById(`column-${id}`);
-    if (!column) {
-      column = el("div", { class: "board-column", id: `column-${id}` }, el("div"));
-      main.insertBefore(column, main.children[position] || null);
-    }
-    column.firstChild.replaceChildren(safeCard(id, board, data.connected));
-    showControls(column, id, board, data);
-  });
 }
 
 function show(data) {
