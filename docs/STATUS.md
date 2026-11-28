@@ -36,15 +36,18 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
 
 ## In progress
 
-Nothing.
+Current branch: `monitor-commands`, not pushed or merged. It adds output commands to the room monitor (spec 9.4): latch locks, knockers and LEDs, sequences, candles, clock numbers, audio, generic outputs, switched 5V, relay, status refresh and the dial.
 
-All 590 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker.
+Commands need the monitor to be armed (off at startup; disarms after 5 minutes without a command, or if the broker is lost). Only boards showing online take them.
+
+All 684 tests passed on `monitor-commands`, including each kind of command acting on the virtual boards. The page was checked by hand in a browser against a temporary local broker, and one command was tried against the Mosquitto on this Mac.
+
+One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
 **The monitor has never connected to the real broker.** Nothing has been tested against real hardware.
 
 Not yet built:
 
-- room monitor commands: the armed toggle, confirmations and output controls (spec 9.4)
 - by-room view and the `room` and `position` fields (spec 9.4)
 - `exclusions.yaml` and the drift check (spec 10)
 
@@ -66,7 +69,7 @@ Not yet built:
 - Dial turns slower than about 30 degrees per second may not register: each change is below the firmware's 1.5 degree deadband (20 failed and 40 worked in a probe).
 - Should the dial `direction` field be added to spec 9.3?
 - **The clock's reported colour is not the colour shown.** The firmware's `state` gives the port's configured default `color`, not the colour sent with `numbers_on` or `flash_numbers`, so the monitor shows lit numbers in the default colour. This is firmware behaviour, so the real room would look the same.
-- For monitor commands: `cmd/status` drops a board's connection, and spec 9.4's command list leaves out the cross drop. Both need a decision.
+- Monitor commands sent in quick succession can drop a board's connection (spec 4.4, problem 1). The monitor does not space them out.
 
 ## Decisions since the spec
 
@@ -109,7 +112,11 @@ Agreed while building the shims:
 - Restarting a board clears its faults.
 - The control panel is a small Python server and a plain web page, with no new libraries. It listens only on `127.0.0.1`, publishes only sim input, fault and launcher topics (plus a bad message to a board's `cmd/relay`), and refuses requests from other web pages.
 - The panel reads board layouts from the firmware configs itself. It shows no outputs or audio.
-- The room monitor is a web page, built view-only first. The virtual speaker's "playing" indicator is on it.
+- The room monitor is a web page, built view-only first and given commands later. The virtual speaker's "playing" indicator is on it.
 - It always lists boards that have props in the local firmware configs (not the empty stubs), plus any other board it hears from.
 - A saved "online" status shows as "waiting for heartbeat" until a live one arrives, then "stale" after 45 s.
 - The monitor takes `--port`, `--web-port`, `--site`, `--room`, `--firmware` and `--name` (a client ID suffix). It has no broker host option.
+- Monitor commands are sent at QoS 0, never retained, so none is stored and sent later. A command lost on the network is not retried.
+- The monitor includes status refresh, with a warning that it drops the board's connection. It leaves out the cross drop, as spec 9.4's list does.
+- Confirmation is asked for switched 5V off, status refresh, saving a dial combination, and arming on the `real` profile.
+- Sequences and dial combinations are typed as JSON and checked before sending. Sequence steps with an explicit `pulses` list are not supported, nor are dial settings other than the combination.

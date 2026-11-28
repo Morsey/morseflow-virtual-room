@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from monitor.boards import populated_boards
+from monitor.commands import Commander
 from monitor.connection import Connection
 from monitor.model import Model
 from monitor.profiles import PROFILES, credentials
@@ -19,7 +20,7 @@ WEB_PORT = 8766
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="python -m monitor",
-        description="Watch a room, virtual or real. This version only watches.",
+        description="Watch a room, virtual or real, and send it output commands.",
     )
     parser.add_argument("--profile", choices=sorted(PROFILES), default="virtual")
     parser.add_argument("--port", type=int, default=1883,
@@ -59,7 +60,9 @@ def main(argv=None):
         model, PROFILES[args.profile], args.port, args.site, args.room,
         name=args.name, login=credentials(),
     )
-    monitor = Monitor(model, connection, args.profile, notice)
+    commander = Commander(model, connection.client, args.profile, args.site, args.room)
+    connection.on_lost = commander.disarm
+    monitor = Monitor(model, connection, commander, args.profile, notice)
     try:
         server = make_server(monitor, args.web_port)
     except OSError as exc:

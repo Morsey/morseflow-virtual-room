@@ -7,7 +7,14 @@
   <link rel="stylesheet" href="/monitor.css">
 </head>
 <body>
-  <div id="banner" class="banner" role="status">Connecting…</div>
+  <div class="top">
+    <div id="banner" class="banner" role="status">Connecting…</div>
+    <div id="armbar">
+      <button id="arm" type="button" aria-pressed="false" disabled>Arm commands</button>
+      <span id="armed-text">Disarmed: nothing can be sent</span>
+      <span id="result" role="status"></span>
+    </div>
+  </div>
   <p id="notice" hidden></p>
   <main id="boards"></main>
   <section id="log-section">
@@ -15,6 +22,7 @@
     <p><button id="all-events" type="button">Show all kept events</button></p>
     <table><tbody id="events"></tbody></table>
   </section>
+  <script src="/commands.js"></script>
   <script src="/monitor.js"></script>
 </body>
 </html>

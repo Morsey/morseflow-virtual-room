@@ -12,6 +12,7 @@ import types
 import pytest
 
 from monitor.__main__ import expected_boards, parse_args
+from monitor.commands import Commander
 from monitor.model import Model
 from monitor.server import Monitor, make_server
 from test_launcher_end_to_end import MOSQUITTO, PUB, REPO, find
@@ -21,7 +22,14 @@ from test_launcher_end_to_end import MOSQUITTO, PUB, REPO, find
 def web():
     model = Model("prodigy", "cmcm", ["mb-001"])
     connection = types.SimpleNamespace(host="localhost", error=None)
-    server = make_server(Monitor(model, connection, "virtual"), 0)
+    published = []
+    client = types.SimpleNamespace(
+        is_connected=lambda: True,
+        publish=lambda *args, **kwargs: published.append(args)
+        or types.SimpleNamespace(rc=0),
+    )
+    commander = Commander(model, client, "virtual", "prodigy", "cmcm")
+    server = make_server(Monitor(model, connection, commander, "virtual"), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
 
@@ -30,7 +38,13 @@ def web():
         link.request(method, path, body, headers or {})
         return link.getresponse()
 
-    yield types.SimpleNamespace(request=request, server=server, model=model)
+    def post(path, body, headers=None):
+        headers = headers or {"Content-Type": "application/json"}
+        response = request("POST", path, headers, json.dumps(body))
+        return response.status, json.loads(response.read())
+
+    yield types.SimpleNamespace(request=request, server=server, model=model,
+                                post=post, published=published)
     server.shutdown()
     server.server_close()
 
@@ -39,7 +53,7 @@ def test_listens_only_on_this_machine(web):
     assert web.server.server_address[0] == "127.0.0.1"
 
 
-@pytest.mark.parametrize("path", ["/", "/monitor.js", "/monitor.css"])
+@pytest.mark.parametrize("path", ["/", "/monitor.js", "/commands.js", "/monitor.css"])
 def test_pages(web, path):
     response = web.request("GET", path)
     assert response.status == 200
@@ -50,9 +64,73 @@ def test_nothing_else_is_served(web):
     assert web.request("GET", "/server.py").status == 404
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
-def test_nothing_can_be_sent_to_the_monitor(web, method):
-    assert web.request(method, "/api/send", body="{}").status == 501
+def ready(web):
+    """A connected monitor with one online board."""
+    web.model.set_connected(True)
+    root = "morseflow/prodigy/cmcm/mb-001"
+    web.model.on_message(root + "/status", b'{"status": "online"}', False)
+    web.model.on_message(root + "/state", b'{"state": {"ports": {}}}', False)
+
+
+RELAY = {"board": "mb-001", "action": "relay", "values": {"enabled": True}}
+
+
+def test_a_command_needs_arming_first(web):
+    ready(web)
+    status, reply = web.post("/api/command", RELAY)
+    assert status == 400 and "not armed" in reply["error"]
+    status, reply = web.post("/api/arm", {"armed": True})
+    assert status == 200 and reply["armed_seconds"] > 290
+    status, reply = web.post("/api/command", RELAY)
+    assert status == 200
+    assert reply["sent"] == "morseflow/prodigy/cmcm/mb-001/cmd/relay"
+    assert len(web.published) == 1
+    assert web.post("/api/arm", {"armed": False}) == (200, {"armed_seconds": None})
+    assert web.post("/api/command", RELAY)[0] == 400
+
+
+def test_confirmation_is_asked_for(web):
+    ready(web)
+    web.post("/api/arm", {"armed": True})
+    command = {"board": "mb-001", "action": "status", "values": {}}
+    status, reply = web.post("/api/command", command)
+    assert status == 409 and "drop its connection" in reply["confirm"]
+    assert web.post("/api/command", dict(command, confirmed="yes"))[0] == 409
+    assert web.published == []
+    assert web.post("/api/command", dict(command, confirmed=True))[0] == 200
+
+
+@pytest.mark.parametrize(
+    "headers, status",
+    [
+        ({"Content-Type": "application/json", "Origin": "http://evil.example"}, 403),
+        ({"Content-Type": "application/json", "Host": "evil.example"}, 403),
+        ({"Content-Type": "text/plain"}, 415),
+    ],
+)
+def test_other_pages_cannot_arm_or_command(web, headers, status):
+    ready(web)
+    response = web.request("POST", "/api/arm", headers, '{"armed": true}')
+    assert response.status == status
+    assert web.server.monitor.commander.armed_seconds() is None
+
+
+@pytest.mark.parametrize("body", ["junk", "[]", "x" * 30000])
+def test_bad_requests(web, body):
+    try:
+        response = web.request(
+            "POST", "/api/command", {"Content-Type": "application/json"}, body)
+    except OSError:  # an oversized body may be cut off
+        return
+    assert response.status == 400
+
+
+@pytest.mark.parametrize("method, path, status", [
+    ("POST", "/api/send", 404), ("PUT", "/api/command", 501),
+    ("DELETE", "/api/arm", 501),
+])
+def test_nothing_else_is_accepted(web, method, path, status):
+    assert web.request(method, path, body="{}").status == status
 
 
 @pytest.mark.parametrize(
@@ -169,4 +247,145 @@ def test_monitor_beside_the_virtual_room_sends_nothing(tmp_path):
     assert "as room-monitor" in broker_log
     assert "Received PUBLISH from mb-001" in broker_log  # the log does show these
     assert "Received PUBLISH from room-monitor" not in broker_log
+    assert "Traceback" not in (tmp_path / "output.log").read_text()
+
+
+@pytest.mark.skipif(
+    not (MOSQUITTO and PUB and (REPO.parent / "MorseFlow/firmware").is_dir()),
+    reason="needs Mosquitto and the MorseFlow repo",
+)
+def test_commands_act_on_the_virtual_room(tmp_path):
+    """Every kind of command, through the monitor, to the real firmware."""
+    ports = []
+    for _ in range(2):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            ports.append(probe.getsockname()[1])
+    broker_port, web_port = ports
+    config = tmp_path / "broker.conf"
+    config.write_text(
+        "listener {} 127.0.0.1\nallow_anonymous true\npersistence false\n"
+        "log_dest file {}\nlog_type all\n".format(broker_port, tmp_path / "broker.log")
+    )
+    processes = [subprocess.Popen([MOSQUITTO, "-c", str(config)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+    time.sleep(0.5)
+    boards = ["mb_002", "mb_004", "mb_006", "mb_007"]
+    with (tmp_path / "output.log").open("w") as output:
+        for command in (["monitor", "--web-port", str(web_port)],
+                        ["virtualroom.launcher", *boards]):
+            processes.append(subprocess.Popen(
+                [sys.executable, "-m", *command, "--port", str(broker_port)],
+                cwd=REPO, env=dict(os.environ), start_new_session=True,
+                stdout=output, stderr=subprocess.STDOUT,
+            ))
+
+    def call(method, path, body=None):
+        link = http.client.HTTPConnection("127.0.0.1", web_port, timeout=3)
+        link.request(method, path, body and json.dumps(body),
+                     {"Content-Type": "application/json"})
+        response = link.getresponse()
+        if path == "/api/events":
+            result = json.loads(response.readline()[len(b"data: "):])
+        else:
+            result = (response.status, json.loads(response.read()))
+        link.close()
+        return result
+
+    def wait_for(condition):
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            try:
+                data = call("GET", "/api/events")
+                if condition(data["boards"]):
+                    return data
+            except (OSError, KeyError, TypeError):
+                pass  # not there yet
+            time.sleep(0.2)
+        pytest.fail("timed out waiting for the monitor")
+
+    def command(board, action, **values):
+        confirmed = values.pop("confirmed", False)
+        status, reply = call("POST", "/api/command", {
+            "board": board, "action": action, "values": values,
+            "confirmed": confirmed,
+        })
+        assert status == 200, (action, reply)
+        time.sleep(0.4)  # one at a time, as a person would (spec 4.4)
+
+    def port(board, number):
+        return lambda b: b[board]["state"]["ports"][str(number)]
+
+    def sees(board, number, check):
+        wait_for(lambda b: check(port(board, number)(b)))
+
+    ids = [name.replace("_", "-") for name in boards]
+    try:
+        wait_for(lambda b: all(b[i]["health"] == "online" and b[i]["state"] for i in ids))
+        assert call("POST", "/api/arm", {"armed": True})[0] == 200
+
+        command("mb-002", "led", knocker=1, pixel=[9, 8, 7])
+        sees("mb-002", 1, lambda p: p["pixel"] == [9, 8, 7])
+        command("mb-002", "led_off", knocker=1)
+        sees("mb-002", 1, lambda p: p["pixel"] == [0, 0, 0])
+        command("mb-002", "knock", knocker=2, knocks=20, knock_ms=200)
+        wait_for(lambda b: b["mb-002"]["state"]["sequence"]["active"])
+        command("mb-002", "sequence_stop")
+        wait_for(lambda b: not b["mb-002"]["state"]["sequence"]["active"])
+        command("mb-002", "sequence",
+                steps='[{"action": "led", "led": 3, "pixel": [4, 5, 6]}]')
+        sees("mb-002", 3, lambda p: p["pixel"] == [4, 5, 6])
+        command("mb-002", "knocker_off", knocker=3)
+
+        command("mb-004", "latch", lock=4)
+        wait_for(lambda b: any("lock 4 pulsed" in a["text"]
+                               for a in b["mb-004"]["activity"]))
+        command("mb-004", "clock", port=8, show="on", numbers=[2, 5])
+        sees("mb-004", 8, lambda p: p["numbers_on"] == [2, 5])
+        command("mb-004", "clock_off", port=8)
+        sees("mb-004", 8, lambda p: p["numbers_on"] == [])
+        command("mb-004", "output", port=7, signal="a", value="high")
+        sees("mb-004", 7, lambda p: p["a"] is True)
+        command("mb-004", "relay", enabled=True)
+        wait_for(lambda b: b["mb-004"]["state"]["relay_enabled"] is True)
+        command("mb-004", "power", enabled=False, confirmed=True)
+        wait_for(lambda b: b["mb-004"]["state"]["prop_5v_enabled"] is False)
+
+        command("mb-007", "candle", port=1, on=True)
+        sees("mb-007", 1, lambda p: p["candle_on"] is True)
+        command("mb-007", "candle", port=1, on=False)
+        sees("mb-007", 1, lambda p: p["candle_on"] is False)
+        command("mb-007", "audio", volume=7, track=2)
+        wait_for(lambda b: b["mb-007"]["audio"] == {"track": 2, "volume": 7})
+        command("mb-007", "audio", stop=True)
+        wait_for(lambda b: b["mb-007"]["audio"]["track"] is None)
+
+        command("mb-006", "dial_config", sequence='[{"target": 45}]', save=False)
+        wait_for(lambda b: b["mb-006"]["state"]["doorknob"]["step_count"] == 1)
+        command("mb-006", "dial_reset")
+        data = call("GET", "/api/events")
+        assert any(e["data"].get("reason") == "reset" for e in data["events"])
+
+        # Status refresh: the known firmware fault, reproduced (see STATUS.md).
+        command("mb-002", "status", confirmed=True)
+        deadline = time.monotonic() + 10
+        while "connection lost" not in (tmp_path / "output.log").read_text():
+            assert time.monotonic() < deadline
+            time.sleep(0.2)
+
+        for process in reversed(processes[1:]):
+            process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=10) == 0
+    finally:
+        for process in processes[::-1]:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    log = (tmp_path / "broker.log").read_text()
+    sent = [line for line in log.splitlines()
+            if "Received PUBLISH from room-monitor" in line]
+    assert len(sent) == 19  # one for each command above
+    for line in sent:
+        assert "(d0, q0, r0" in line and "/cmd/" in line, line
+        assert "morseflow-sim" not in line
     assert "Traceback" not in (tmp_path / "output.log").read_text()
