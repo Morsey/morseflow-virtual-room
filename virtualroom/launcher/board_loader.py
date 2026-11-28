@@ -64,3 +64,14 @@ def board_ids(firmware_dir, boards, port):
             raise ValueError("more than one board has the ID {}".format(board_id))
         ids[board] = board_id
     return ids
+
+
+def board_roots(firmware_dir, ids, port):
+    """Map each board ID to its (site, room), which are part of its topics."""
+    roots = {}
+    for board, board_id in ids.items():
+        config = load_board_config(firmware_dir, board, port)
+        # The firmware's own defaults, for configs that do not set them.
+        site = getattr(config, "SITE", "prodigy")
+        roots[board_id] = (site, getattr(config, "ROOM", "cmcm"))
+    return roots

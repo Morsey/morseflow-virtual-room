@@ -19,19 +19,25 @@ def say(label, text):
         print("{} | {}".format(label, text), flush=True)
 
 
-def supervise(boards, env):
+def supervise(boards, env, links=None):
     """Run until told to stop (KeyboardInterrupt) or until every board has ended.
 
-    ``boards`` is a list of (label, command, working directory). Returns 1 if
-    any board stopped by itself, otherwise 0.
+    ``boards`` is a list of (label, command, working directory). ``links`` maps
+    a label to the BoardLink for its sim commands. Returns 1 if any board
+    stopped by itself, otherwise 0.
     """
     running, relays, failed = {}, [], []
     try:
         for label, command, work_dir in boards:
+            link = (links or {}).get(label)
             running[label] = subprocess.Popen(
-                command, cwd=work_dir, env=env, text=True, errors="replace",
+                command + (link.child_args() if link else []),
+                pass_fds=link.child_fds if link else (),
+                cwd=work_dir, env=env, text=True, errors="replace",
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
+            if link:
+                link.started()
             relays.append(_relay(label, running[label]))
         while running:
             time.sleep(0.2)

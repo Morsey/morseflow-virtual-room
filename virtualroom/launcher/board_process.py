@@ -6,12 +6,15 @@ Started by the launcher, in the board's own working directory.
 import argparse
 import gc
 import importlib
+import os
 import signal
 import sys
+import threading
 from pathlib import Path
 
 from virtualroom.launcher.board_loader import load_board_config
 from virtualroom.launcher.guard import BROKER_HOST, check_broker
+from virtualroom.launcher.sim_commands import serve
 
 SHIMS = Path(__file__).resolve().parent.parent / "shims"
 # Modules that must come from the shims, never from the firmware or elsewhere.
@@ -66,16 +69,25 @@ def _check_setup(config, mqtt_client, socket_shim):
             raise RuntimeError("{} was loaded from {}".format(name, found))
 
 
+def listen_for_commands(inputs, read_fd, write_fd):
+    """Apply sim commands from the launcher while the firmware runs."""
+    pipes = os.fdopen(read_fd, "r"), os.fdopen(write_fd, "w")
+    threading.Thread(target=serve, args=(inputs, *pipes), daemon=True).start()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run one virtual board.")
     parser.add_argument("board")
     parser.add_argument("--firmware", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--sim-fds", type=int, nargs=2, metavar=("READ", "WRITE"))
     args = parser.parse_args(argv)
     # Python ignores Ctrl-C if its parent did; ask for it explicitly.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        app, _inputs = prepare(args.board, args.firmware, args.port)
+        app, inputs = prepare(args.board, args.firmware, args.port)
+        if args.sim_fds:
+            listen_for_commands(inputs, *args.sim_fds)
         app.main()
     except KeyboardInterrupt:
         print("[launcher] {} stopped".format(args.board))
