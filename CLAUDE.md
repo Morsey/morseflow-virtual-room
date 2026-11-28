@@ -25,6 +25,10 @@ Game and puzzle logic does NOT belong in this repo. It lives in Node-RED.
 - Keep functions short and add comments that explain why. The owner is a competent programmer but not a professional developer, so prefer plain, readable code over clever code.
 - Mark anything uncertain about firmware behaviour as uncertain, and check it against the firmware source in `morseFlow/firmware/morseboard/` instead of assuming.
 
+## Status file
+
+At the end of each task, update `docs/STATUS.md`. If a decision changes the design, record it in `docs/STATUS.md` under "Decisions since the spec", and do not edit the spec unless I ask.
+
 ## Layout (planned)
 
 ```
