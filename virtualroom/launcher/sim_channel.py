@@ -1,7 +1,7 @@
-"""The launcher's side of the sim control channel (spec 9.3): inputs only.
+"""The launcher's side of the sim control channel (spec 9.3).
 
-Listens on morseflow-sim/..., passes each command to its board, and publishes
-the board's current inputs, or why a command was rejected.
+Listens on morseflow-sim/..., passes each input command to its board, and
+publishes the boards' inputs, the launcher's status and any rejections.
 """
 
 import json
@@ -21,20 +21,21 @@ LOOPBACK = "127.0.0.1"
 
 class SimChannel:
     def __init__(self, boards, port, client=None):
-        """``boards`` maps each board ID to its (site, room)."""
-        self.boards = boards
+        """``boards`` maps each board ID that exists to its (site, room)."""
+        self.boards = dict(boards)
+        self._latest = dict(boards)  # as last read from the configs
         self.port = port
         self.client = client or mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
             client_id="virtualroom-launcher-{}".format(os.getpid()),
         )
-        self.links = {
-            board: BoardLink(lambda reply, board=board: self.on_reply(board, reply))
-            for board in boards
-        }
+        # Called with (site, room, topic, payload) for each _launcher command.
+        self.on_command = lambda *command: None
+        self.links = {}  # one per running board
         self._views = {}
+        self._status = {}
         self._stopping = False
-        self._lock = threading.Lock()  # replies arrive on several threads
+        self._lock = threading.RLock()  # several threads reply and publish
 
     def start(self):
         check_broker(LOOPBACK, self.port)
@@ -42,6 +43,12 @@ class SimChannel:
         self.client.on_message = lambda client, data, message: self.handle(
             message.topic, message.payload, message.retain
         )
+        # If the launcher is killed, the broker clears the status for it. MQTT
+        # allows only one such message, and all boards normally share a room.
+        for site, room in self._rooms()[:1]:
+            self.client.will_set(
+                self._launcher_topic(site, room, "status"), b"", qos=1, retain=True
+            )
         # Keeps trying if the broker is not running yet, or restarts.
         self.client.connect_async(LOOPBACK, self.port)
         self.client.loop_start()
@@ -49,62 +56,135 @@ class SimChannel:
     def stop(self):
         with self._lock:
             self._stopping = True
-            # The inputs no longer exist, so remove the retained views.
+            # Nothing will be running, so remove everything retained.
             if self.client.is_connected():
-                for board in self._views:
-                    cleared = self.client.publish(
-                        self._topic(board, "view/inputs"), b"", qos=1, retain=True
-                    )
+                topics = [self._topic(board, "view/inputs") for board in self._views]
+                topics += [self._launcher_topic(s, r, "status") for s, r in self._rooms()]
+                for topic in topics:
+                    cleared = self.client.publish(topic, b"", qos=1, retain=True)
                     cleared.wait_for_publish(timeout=1)
         self.client.disconnect()
         self.client.loop_stop()
-        for link in self.links.values():
+        for link in list(self.links.values()):
             link.close()
 
-    def handle(self, topic, payload, retained):
-        """One message from morseflow-sim/<site>/<room>/<board>/in/..."""
-        parts = topic.split("/")
-        if len(parts) < 6 or parts[0] != SIM_ROOT or parts[4] != "in":
-            return
-        site, room, board = parts[1:4]
-        reason = None
-        if retained:
-            reason = "retained commands are not accepted"
-        elif self.boards.get(board) != (site, room):
-            reason = "no board {} is running here".format(board)
-        elif len(parts) != (6 if parts[5] == "dial" else 7):
-            reason = "unsupported input topic"
-        else:
-            command = {
-                "kind": parts[5],
-                "target": "".join(parts[6:]),  # the dial topic has none
-                # Bytes that are not text become invalid JSON, rejected by the board.
-                "payload": payload.decode("utf-8", errors="replace"),
-                "topic": topic,
-            }
-            if not self.links[board].send(command):
-                reason = "board {} has stopped".format(board)
-        if reason:
-            self._reject(site, room, topic, reason)
+    # ---- told to us by the supervisor
 
-    def on_reply(self, board, reply):
-        """A board's answer: its new view, or why it rejected a command."""
-        if "view" not in reply:
-            self._reject(*self.boards[board], reply["topic"], reply["error"])
-            return
+    def new_link(self, board):
+        """The pipes for a board process that is about to start."""
+        link = BoardLink(lambda reply: self.on_reply(board, link, reply))
         with self._lock:
-            if self._stopping:
+            # A (re)started board uses its latest config, including its room.
+            if board in self._latest:
+                self.boards[board] = self._latest[board]
+            self.links[board] = link
+        return link
+
+    def board_stopped(self, board):
+        with self._lock:
+            link = self.links.pop(board, None)
+            if link:
+                link.close()
+            # Its simulated inputs have gone with it.
+            if self._views.pop(board, None) is not None:
+                self.client.publish(
+                    self._topic(board, "view/inputs"), b"", qos=1, retain=True
+                )
+
+    def status_changed(self, status):
+        with self._lock:
+            self._status = status
+            self._publish_status()
+
+    def set_boards(self, rooms):
+        """The configs have been re-read."""
+        with self._lock:
+            self._latest = dict(rooms)
+            # Running boards keep their topics until they are restarted.
+            running = {b: self.boards[b] for b in self.links}
+            self.boards = {**rooms, **running}
+            if self.client.is_connected():
+                self._subscribe()
+
+    def announce(self, site, room, message):
+        say("launcher", message)
+        self._publish_log(site, room, {"message": message})
+
+    def log(self, board, message):
+        """A message about one board, for _launcher/log."""
+        if board in self.boards:
+            self._publish_log(*self.boards[board], {"message": message})
+
+    # ---- messages
+
+    def handle(self, topic, payload, retained):
+        """One message from the broker."""
+        parts = topic.split("/")
+        if len(parts) < 5 or parts[0] != SIM_ROOT:
+            return
+        site, room = parts[1:3]
+        # Bytes that are not text become invalid JSON, which is then rejected.
+        text = payload.decode("utf-8", errors="replace")
+        if parts[3:] == ["_launcher", "cmd"]:
+            if retained:
+                self.reject(site, room, topic, "retained commands are not accepted")
+            else:
+                self.on_command(site, room, topic, text)
+        elif len(parts) >= 6 and parts[4] == "in":
+            reason = self._forward(parts, topic, text, retained)
+            if reason:
+                self.reject(site, room, topic, reason)
+
+    def _forward(self, parts, topic, text, retained):
+        """Pass an input command to its board, or return why not."""
+        site, room, board = parts[1:4]
+        if retained:
+            return "retained commands are not accepted"
+        if self.boards.get(board) != (site, room):
+            return "no board {} here".format(board)
+        if len(parts) != (6 if parts[5] == "dial" else 7):
+            return "unsupported input topic"
+        command = {
+            "kind": parts[5],
+            "target": "".join(parts[6:]),  # the dial topic has none
+            "payload": text,
+            "topic": topic,
+        }
+        link = self.links.get(board)
+        if link is None or not link.send(command):
+            return "board {} is not running".format(board)
+        return None
+
+    def on_reply(self, board, link, reply):
+        """A board's answer: its new view, or why it rejected a command."""
+        with self._lock:
+            # Ignore anything left over from a process that has been replaced.
+            if self._stopping or self.links.get(board) is not link:
+                return
+            if "view" not in reply:
+                self.reject(*self.boards[board], reply["topic"], reply["error"])
                 return
             self._views[board] = reply["view"]
             self._publish_view(board)
 
+    def reject(self, site, room, topic, reason):
+        say("launcher", "rejected {}: {}".format(topic, reason))
+        self._publish_log(site, room, {"rejected": topic, "reason": reason})
+
+    # ---- publishing
+
+    def _subscribe(self):
+        for site, room in self._rooms():
+            self.client.subscribe("{}/{}/{}/+/in/#".format(SIM_ROOT, site, room), qos=1)
+            self.client.subscribe(self._launcher_topic(site, room, "cmd"), qos=1)
+
     def _on_connect(self, client, data, flags, reason_code, properties):
-        for site, room in sorted(set(self.boards.values())):
-            client.subscribe("{}/{}/{}/+/in/#".format(SIM_ROOT, site, room), qos=1)
-        # The broker may have restarted and forgotten the retained views.
+        self._subscribe()
+        # The broker may have restarted and forgotten the retained messages.
         with self._lock:
             for board in self._views:
                 self._publish_view(board)
+            self._publish_status()
 
     def _publish_view(self, board):
         self.client.publish(
@@ -112,12 +192,29 @@ class SimChannel:
             json.dumps(self._views[board]), qos=1, retain=True,
         )
 
-    def _reject(self, site, room, topic, reason):
-        say("launcher", "rejected {}: {}".format(topic, reason))
+    def _publish_status(self):
+        if self._stopping or not self._status:
+            return
+        for site, room in self._rooms():
+            boards = {
+                board: state for board, state in self._status.items()
+                if self.boards.get(board) == (site, room)
+            }
+            self.client.publish(
+                self._launcher_topic(site, room, "status"),
+                json.dumps({"boards": boards}), qos=1, retain=True,
+            )
+
+    def _publish_log(self, site, room, entry):
         self.client.publish(
-            "{}/{}/{}/_launcher/log".format(SIM_ROOT, site, room),
-            json.dumps({"rejected": topic, "reason": reason}), qos=1,
+            self._launcher_topic(site, room, "log"), json.dumps(entry), qos=1
         )
+
+    def _rooms(self):
+        return sorted(set(self.boards.values()))
+
+    def _launcher_topic(self, site, room, suffix):
+        return "{}/{}/{}/_launcher/{}".format(SIM_ROOT, site, room, suffix)
 
     def _topic(self, board, suffix):
         site, room = self.boards[board]

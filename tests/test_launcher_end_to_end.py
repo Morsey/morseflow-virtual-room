@@ -313,3 +313,171 @@ def test_dial_combination_over_mqtt(broker, tmp_path):
         subscriber.wait()
     text = (tmp_path / "launcher.log").read_text()
     assert "Traceback" not in text and "stopped unexpectedly" not in text
+
+
+def test_boards_can_be_stopped_started_and_restarted(broker, tmp_path):
+    """The _launcher commands (spec 9.3)."""
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_001", "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def received(topic):
+        lines = (line.partition(" ") for line in log.read_text().split("\n")[:-1])
+        return [
+            json.loads(p) if p.startswith("{") else None
+            for t, _, p in lines if t == topic
+        ]
+
+    def latest(topic):
+        found = received(topic)
+        return found[-1] if found else None
+
+    def publish(topic, payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-t", topic,
+             "-m", json.dumps(payload)],
+            check=True,
+        )
+
+    status = SIM + "/_launcher/status"
+    command = SIM + "/_launcher/cmd"
+
+    def running(board):
+        found = latest(status)
+        return found["boards"][board]["running"] if found else None
+
+    def online(board, expected="online"):
+        found = latest("morseflow/prodigy/cmcm/{}/status".format(board))
+        return bool(found) and found["status"] == expected
+
+    def view(board):
+        return latest("{}/{}/view/inputs".format(SIM, board))
+
+    rfid = SIM + "/mb-001/in/rfid/3"
+    try:
+        wait_until(lambda: online("mb-001") and view("mb-001"))
+        assert set(latest(status)["boards"]) == {n.replace("_", "-") for n in ALL_BOARDS}
+        assert running("mb-001") is True and running("mb-005") is False
+        publish(rfid, {"state": "correct"})
+        wait_until(lambda: view("mb-001")["rfid"]["3"] == "correct")
+
+        publish(command, {"stop": "mb-001"})
+        wait_until(lambda: running("mb-001") is False and online("mb-001", "offline"))
+        wait_until(lambda: view("mb-001") is None)
+        publish(rfid, {"state": "wrong"})
+        wait_until(lambda: "not running" in latest(SIM + "/_launcher/log")["reason"])
+
+        publish(command, {"start": "mb-001"})
+        wait_until(lambda: running("mb-001") and online("mb-001"))
+        wait_until(lambda: view("mb-001"))
+        assert view("mb-001")["rfid"]["3"] == "no_card"  # back to the defaults
+
+        offline_before = len(received("morseflow/prodigy/cmcm/mb-001/status"))
+        publish(command, {"restart": "mb-001"})
+        wait_until(lambda: len(received("morseflow/prodigy/cmcm/mb-001/status"))
+                   >= offline_before + 2)
+        wait_until(lambda: online("mb-001") and view("mb-001"))
+        publish(rfid, {"state": "correct"})
+        wait_until(lambda: view("mb-001")["rfid"]["3"] == "correct")
+
+        publish(command, {"start": "mb-005"})  # not launched at the start
+        wait_until(lambda: running("mb-005") and online("mb-005"))
+
+        for board in ("mb-001", "mb-005"):
+            publish(command, {"stop": board})
+        wait_until(lambda: not running("mb-001") and not running("mb-005"))
+        assert launcher.poll() is None  # still there with nothing running
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+        wait_until(lambda: latest(status) is None)  # status cleared
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+    with pytest.raises(ProcessLookupError):
+        os.killpg(launcher.pid, 0)
+    text = (tmp_path / "launcher.log").read_text()
+    assert "Traceback" not in text and "stopped unexpectedly" not in text
+
+
+def test_reload_configs_and_clear_saved_state(broker, tmp_path):
+    """Works on a copy of the firmware, with a made-up board, mb-999."""
+    source = FIRMWARE / "firmware" / "morseboard"
+    copy = tmp_path / "MorseFlow" / "firmware" / "morseboard"
+    shutil.copytree(source, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    work_dir = REPO / "run" / "mb-999"
+    assert not work_dir.exists(), "remove run/mb-999 before testing"
+    log = tmp_path / "all.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", "#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_005", "--port",
+             str(broker), "--firmware", str(tmp_path / "MorseFlow")],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def latest(topic):
+        lines = (line.partition(" ") for line in log.read_text().split("\n")[:-1])
+        found = [p for t, _, p in lines if t == topic and p.startswith("{")]
+        return json.loads(found[-1]) if found else {}
+
+    def command(payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1",
+             "-t", SIM + "/_launcher/cmd", "-m", json.dumps(payload)],
+            check=True,
+        )
+
+    def boards():
+        return latest(SIM + "/_launcher/status").get("boards", {})
+
+    def logged():
+        return latest(SIM + "/_launcher/log")
+
+    try:
+        wait_until(lambda: boards().get("mb-005", {}).get("running"))
+        new_config = copy / "board_configs" / "mb_999.py"
+        new_config.write_text('BOARD_ID = "mb-005"\n')  # an ID already in use
+        command({"reload_configs": True})
+        wait_until(lambda: "more than one board" in logged().get("reason", ""))
+        assert "mb-999" not in boards()
+
+        new_config.write_text('BOARD_ID = "mb-999"\n')
+        command({"reload_configs": True})
+        wait_until(lambda: "mb-999" in boards())
+        assert boards()["mb-005"]["running"] is True  # left alone
+        command({"start": "mb-999"})
+        wait_until(lambda: latest("morseflow/prodigy/cmcm/mb-999/status")
+                   .get("status") == "online")
+
+        saved = work_dir / "doorknob_config.json"
+        saved.write_text("{}")
+        command({"clear_state": "mb-999"})
+        wait_until(lambda: "cleared saved state" in logged().get("message", ""))
+        assert not saved.exists()
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+        shutil.rmtree(work_dir, ignore_errors=True)
+    assert "Traceback" not in (tmp_path / "launcher.log").read_text()

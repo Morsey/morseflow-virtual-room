@@ -61,7 +61,7 @@ def test_failed_lookup_is_refused(monkeypatch):
 def test_launcher_starts_nothing_after_a_refusal(monkeypatch, capsys):
     resolve_to(monkeypatch, "192.168.10.1")
     started = []
-    monkeypatch.setattr(launcher, "supervise", lambda *args: started.append(args))
+    monkeypatch.setattr(launcher, "run_boards", lambda *args: started.append(args))
     assert launcher.main(["mb_005"]) == 2
     assert started == []
     assert "refusing to start" in capsys.readouterr().err
