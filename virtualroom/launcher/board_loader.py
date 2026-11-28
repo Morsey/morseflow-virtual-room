@@ -1,8 +1,7 @@
 """Finds board configs and builds the ``board_config`` module (spec 2)."""
 
-import importlib.util
 import re
-import sys
+import types
 
 from virtualroom.launcher.guard import BROKER_HOST
 
@@ -14,6 +13,19 @@ def list_boards(firmware_dir):
     """Names of every board config, read from the files each time (spec 8)."""
     paths = (firmware_dir / "board_configs").glob("*.py")
     return sorted(p.stem for p in paths if BOARD_NAME.fullmatch(p.stem))
+
+
+def load_firmware_file(path, name):
+    """Run one of the firmware's Python files and return it as a module.
+
+    A normal import would write a __pycache__ folder into the read-only firmware
+    repo. Compiling the text ourselves never writes anything, even when several
+    threads load files at once.
+    """
+    module = types.ModuleType(name)
+    module.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    return module
 
 
 def board_config_path(firmware_dir, board):
@@ -30,15 +42,7 @@ def load_board_config(firmware_dir, board, port):
     The firmware reads this module in place of its own board_config.py.
     """
     path = board_config_path(firmware_dir, board)
-    spec = importlib.util.spec_from_file_location("board_config", path)
-    module = importlib.util.module_from_spec(spec)
-    # The firmware repo is read-only: loading must not leave __pycache__ there.
-    wrote_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = wrote_bytecode
+    module = load_firmware_file(path, "board_config")
     # Applied after loading, so nothing in the board's file can override them.
     module.MQTT_HOST = BROKER_HOST
     module.MQTT_PORT = port
