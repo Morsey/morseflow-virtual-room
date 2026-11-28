@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control` and `fault-injection` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection` and `control-panel` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -30,21 +30,14 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   mosquitto_pub -h localhost -q 1 -t morseflow-sim/prodigy/cmcm/mb-005/fault/offline -m '{"mode": "power", "enabled": true}'
   ```
   A malformed command needs no fault topic: send bad JSON to the board's own `cmd/` topic.
+- Control panel (spec 9.1), a web page that drives the virtual room. With the launcher running, start `python -m panel` and open `http://127.0.0.1:8765` (options: `--port`, `--web-port`, `--firmware`). It has every input except raw pin levels, all the faults, and the launcher controls.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Current branch: `control-panel`, not pushed or merged. It adds the control panel (spec 9.1), a web page that drives the virtual room. With the launcher running:
+Nothing.
 
-```
-python -m panel
-```
-
-Then open `http://127.0.0.1:8765` (options: `--port`, `--web-port`, `--firmware`). It has every input except raw pin levels, all the faults, and the launcher controls.
-
-All 522 tests passed on `control-panel`. The page has no automated tests: it was checked by hand in a browser against a temporary local broker, where its controls produced the matching board events. The panel server was also tried against the Mosquitto on this Mac, and retained messages were cleared afterwards.
-
-Nothing has been tested against real hardware.
+All 522 tests passed on the merged code. The control panel's page has no automated tests: it was checked by hand in a browser against a temporary local broker. Nothing has been tested against real hardware.
 
 Not yet built:
 
