@@ -40,6 +40,7 @@ virtualroom/localweb.py            shared base for the two web servers
 monitor/                           room monitor
 panel/                             control panel web page
 drift/                             firmware drift check
+room, roomctl/                     starts and stops everything
 tests/
 exclusions.yaml                    firmware features deliberately not represented
 requirements.txt
@@ -49,6 +50,7 @@ run/                               board working files (not in git)
 ## Running and testing
 
 ```
+./room start | stop | status               everything, in the background
 .venv/bin/python -m virtualroom.launcher   the virtual boards
 .venv/bin/python -m panel                  control panel, http://127.0.0.1:8765
 .venv/bin/python -m monitor                room monitor, http://127.0.0.1:8766

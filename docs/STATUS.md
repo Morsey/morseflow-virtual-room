@@ -4,7 +4,7 @@ Last updated: 2026-11-28.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch` and `drift-check` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy` and `room-command` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -37,13 +37,14 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   python -m drift
   ```
   If it reports drift, paste the report to Claude. Once support is added and tested, record the new firmware with `python -m drift --accept`. One test also fails while the firmware has drifted. The record is `drift/supported.json`, made from firmware `12f8244`. The check needs PyYAML (`requirements.txt`).
+- One command to run everything: `./room start | stop | status [boards] [monitor] [panel]`. With no part named it acts on all three, which run in the background with logs in `run/room/`. `stop` ends only processes it started; the monitor starts on the virtual room.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
 Nothing.
 
-All 733 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
+All 755 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
 
 One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
@@ -129,3 +130,4 @@ Agreed while building the shims:
 - The drift check also lists firmware files and board configs whose contents changed ("check behaviour"), beyond spec 10's four checks.
 - `exclusions.yaml` adds to the spec's list the firmware files the virtual room never runs or replaces: `boot.py`, `main.py`, `ethernet.py`, `vl53l0x.py`, `board_config.py` and `board_configs/template.py`.
 - Uncovered imports are reported even after `--accept`. The check looks at names imported or used from the faked modules, not at new methods called on their objects.
+- `./room` starts the boards, monitor and control panel. `start` needs the local Mosquitto for the boards and panel, and refuses to start a copy of something already running by hand.
