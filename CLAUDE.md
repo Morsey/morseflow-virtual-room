@@ -6,7 +6,7 @@ Tools for developing and monitoring an escape room (The Curse of Mount Clifton M
 
 1. **Virtual room** (Python): a launcher that runs the real, unmodified Morseboard firmware from the `morseFlow` repo on macOS, one process per board, using fake hardware modules, against a local Mosquitto broker.
 2. **Room monitor** (Python): a separate read-only process that shows either room (virtual or real, chosen by broker) and can send output commands. It never simulates inputs.
-3. **Control panel** (web page): the only place inputs (RFID, switches, dial, books, ToF) are simulated. Virtual room only.
+3. **Control panel** (web page): the only place inputs (RFID, switches, dial, books, ToF) are simulated. It also shows what each output is driven to, with a firing log. Virtual room only.
 
 Game and puzzle logic does NOT belong in this repo. It lives in Node-RED.
 
@@ -35,7 +35,7 @@ At the end of each task, update `docs/STATUS.md`. If a decision changes the desi
 docs/virtual-room-device-spec.md   design spec (source of truth)
 docs/STATUS.md                     progress, open questions, decisions
 virtualroom/shims/                 fake hardware modules
-virtualroom/launcher/              runs one process per board; sim channel
+virtualroom/launcher/              runs one process per board; sim channel; output watching
 virtualroom/localweb.py            shared base for the two web servers
 monitor/                           room monitor
 panel/                             control panel web page

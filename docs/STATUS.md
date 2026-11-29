@@ -4,9 +4,9 @@ Last updated: 2026-11-29.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command`, `output-watch`, `output-channel`, `panel-outputs` and `panel-firing-log` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command`, `output-watch`, `output-channel`, `panel-outputs`, `panel-firing-log` and `docs-outputs` without one):
 
-- Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
+- Design spec, `docs/virtual-room-device-spec.md` (draft v0.8), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
 - Launcher for all boards, or the ones named, each running the unmodified `app.main()` in its own process, with the broker safety guard (spec 2.1):
   ```
@@ -38,18 +38,15 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   If it reports drift, paste the report to Claude. Once support is added and tested, record the new firmware with `python -m drift --accept`. One test also fails while the firmware has drifted. The record is `drift/supported.json`, made from firmware `12f8244`. The check needs PyYAML (`requirements.txt`).
 - One command to run everything: `./room start | stop | status [boards] [monitor] [panel]`. With no part named it acts on all three, which run in the background with logs in `run/room/`. `stop` ends only processes it started; the monitor starts on the virtual room.
-- Output watching, step 1 of 4 below: the fake pins, NeoPixels and audio player report what the firmware drives, and `virtualroom/launcher/outputs.py` names each change after its prop, timing pulses.
-- Output topics, step 2: running boards publish what they drive, on `morseflow-sim/prodigy/cmcm/<board>/view/outputs` and `.../view/fired`. To watch every firing:
+- Fired outputs, for testing Node-RED (spec 9.1 and 9.3). Each control panel board card lists its outputs and highlights changes, and a firing log covers the whole room. To watch every firing without the panel:
   ```
   mosquitto_sub -h localhost -v -t 'morseflow-sim/prodigy/cmcm/+/view/fired'
   ```
-- Outputs on the control panel, step 3: each board card lists its outputs, with a lamp that is solid while one is on and a highlight for 2 s after any change, showing how long it was last on.
-- Firing log on the control panel, step 4: one log for the room, newest first, with a board filter and a Clear button. The panel server keeps the last 500 entries, so a page reload keeps them.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Nothing. Showing fired outputs on the control panel, for testing Node-RED, is built (`output-watch`, `output-channel`, `panel-outputs`, `panel-firing-log`). It has not yet been used with Node-RED.
+Nothing. The fired outputs work is finished and closed. It has not yet been used with Node-RED.
 
 All 811 tests passed on the finished code. The output rows and firing log were checked by hand in a browser against temporary boards (mb-002, mb-004, mb-007). The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
 
@@ -139,9 +136,9 @@ Agreed while building the shims:
 - Uncovered imports are reported even after `--accept`. The check looks at names imported or used from the faked modules, not at new methods called on their objects.
 - `./room` starts the boards, monitor and control panel. `start` needs the local Mosquitto for the boards and panel, and refuses to start a copy of something already running by hand.
 
-Agreed for showing outputs (adds to spec 9.1 and 9.3):
+Agreed for showing outputs (added to spec 9.1 and 9.3 in v0.8):
 
-- The control panel will show outputs as well as inputs, and keep a firing log. The monitor is unchanged.
+- The control panel shows outputs as well as inputs, and keeps a firing log. The monitor is unchanged.
 - Two new sim topics per board: `view/outputs` (retained, current state) and `view/fired` (not retained, one message per change).
 - `view/outputs` is `{"lock 12": {"name": "lock 12", "kind": "lock", "port": 6, "value": false}, ...}`. A `view/fired` message has the same fields plus `key` (its name in the view), `at` (seconds since 1970) and, when something turns off, `ms` (how long it was on). Audio changes carry `command`.
 - Changes made while the launcher has no broker connection are dropped; the retained view is sent again on reconnecting.

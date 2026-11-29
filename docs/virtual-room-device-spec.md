@@ -1,6 +1,7 @@
 # Virtual Room: Device-Layer Spec (Morseboard firmware)
 
-**Status:** draft v0.7, ready for build planning. Nothing here is built yet.
+**Status:** draft v0.8. What has been built is recorded in `docs/STATUS.md`.
+**Changes from v0.7:** the control panel also shows outputs and keeps a firing log (9.1); new `view/outputs` and `view/fired` sim topics (9.3).
 **Changes from v0.6:** sim topic layout approved; book resting state confirmed as `in`; firmware issues in 4.4 parked (to be fixed later, not part of this build).
 **Changes from v0.5:** all remaining firmware read (MQTT client, doorknob, bookshelf, ToF, RFID, candle, latch lock, ethernet, stub configs, boards/test-plan/status-log docs). Two MQTT robustness problems in the firmware are now **confirmed by test** (4.4). The virtual room needs a socket shim (2). Dial input must be animated (7.2). Power-loss simulation corrected (9.2). Candle idle level, ToF out-of-range and MB-006 port 5 added.
 **Changes from v0.4:** first draft of the sim control topic design (9.3) for review; expectation recorded that the monitor will eventually replace a Node-RED engineering dashboard (decision deferred).
@@ -327,7 +328,7 @@ The launcher builds this list from the files at runtime; this table is a snapsho
 
 ## 9. Virtual room control panel and room monitor [proposed]
 
-### 9.1 Virtual room control panel (inputs, virtual room only)
+### 9.1 Virtual room control panel (virtual room only)
 
 The only place inputs are simulated. It talks to the launcher over the sim channel (9.3), never to the real room.
 
@@ -339,6 +340,13 @@ The only place inputs are simulated. It talks to the launcher over the sim chann
 | ToF sensor | slider, mm, plus an "out of range" option (reads 65535) | the fake sensor's distance |
 | Doorknob dial | rotary control, 0 to 359 degrees; **animated** towards the target at a set rate (7.2) | the fake AS5600 angle |
 | Bookshelf | per-book state: in, out, between, both | the matrix wiring model |
+
+**Outputs.** The panel also shows what each output is **driven to**, read from the fake hardware, not from the commands sent: knockers and their LEDs, latch locks, cross drop, candles, plain outputs such as the door deadbolts (shown as high or low), clock face, audio commands, relay and switched 5V. It is for checking that Node-RED fires props correctly. A command that does nothing shows nothing.
+
+- Each board lists its outputs. One that has just changed is highlighted for 2 s, so a short pulse can be seen, with how long it was last on. An output port with nothing configured appears once something drives it.
+- A **firing log** for the whole room, newest first, with a board filter and a clear button. The panel server keeps the last 500 entries, only while it is running.
+- In the log a pulse of up to 2 s is one entry at its start time; anything held longer gets a second entry when it turns off. A clock picture repeated within one run (gaps of 2 s or less) is folded into one entry with a count.
+- Not shown: sound playback, and the `test_pins` toggling of a knocker's LED data line. Pulse lengths are measured on the Mac and can run a few milliseconds longer than on a real board.
 
 ### 9.2 Fault injection (per virtual board)
 - Crash or reboot (`SIGKILL`): the Last Will fires immediately.
@@ -356,7 +364,7 @@ The only place inputs are simulated. It talks to the launcher over the sim chann
 **Why a separate root and not a subtopic of `morseflow/`:** Node-RED and the monitor subscribe under `morseflow/...`, and the boards subscribe to `<board root>/cmd/#`. Keeping sim traffic outside that tree means it can never be mistaken for device traffic or picked up by a wildcard. The monitor never subscribes or publishes here. The channel only exists on the virtual broker (the launcher guard in 2.1 applies).
 
 **Rules.**
-- JSON object payloads, QoS 1, not retained (except `view/`, below).
+- JSON object payloads, QoS 1, not retained (except `view/inputs` and `view/outputs`, below).
 - Inputs are expressed in **meaning, not voltage** ("active", "correct", "distance_mm"); the launcher converts to pin levels using the board's real config (`active_value`, `correct_signal`, pull, polarity). This keeps the panel and tests independent of wiring.
 - Inputs are addressed by **physical port number** (the same numbers the firmware uses). Prop names are labels only, shown by the panel from the board config.
 - The launcher checks every command against the board config. A command for a port or element the board doesn't have is rejected and logged, never forwarded.
@@ -394,6 +402,15 @@ A malformed-command test needs no fault topic: publish bad JSON to the board's n
 | `morseflow-sim/<site>/<room>/_launcher/log` | rejected commands and launcher messages | debugging |
 
 **Panel state** (so the panel redraws correctly after a reload): the launcher publishes a retained `<root>/view/inputs` whenever a simulated input or fault changes, in the same shape as the `in/` payloads, for example `{"rfid": {"3": "correct"}, "switch": {"7a": true}, "tof": {"1": 245}, "dial": 180.0, "books": {"4": "out"}, "faults": {"tof/1": true}}`.
+
+**Output topics**, published by the launcher for each running board:
+
+| Topic | Retained | Payload |
+|---|---|---|
+| `<root>/view/outputs` | yes | every output's current state, for example `{"lock 12": {"name": "lock 12", "kind": "lock", "port": 6, "value": false}}`; cleared when the board or launcher stops |
+| `<root>/view/fired` | no | one message per change: the same fields, plus `key` (its name in `view/outputs`), `at` (seconds since 1970) and, when something turns off, `ms` (how long it was on). Audio changes carry `command` |
+
+`kind` is `knocker`, `led`, `lock`, `cross_drop`, `candle`, `output`, `clock`, `audio`, `relay` or `power`. `value` is true or false, except: `led` is `[red, green, blue]` whatever the LED's wiring order; `clock` maps each lit number to its colour; `audio` is `{"track": n, "volume": n}`, either of which may be null. `port` is null for audio, relay and power. Changes made while the launcher has no broker connection are dropped; the retained view is sent again on reconnecting.
 
 **Defaults at launch:** RFID `no_card` (both lines low); switches inactive (pull-up pins high); candle IR sensors idle (**pin driven high**); ToF far (above the near threshold, for example 1000 mm); dial 0 degrees; books `in` (confirmed: the real shelf starts with all books in); no faults. A malformed-command or burst test needs no fault topic (4.4).
 
