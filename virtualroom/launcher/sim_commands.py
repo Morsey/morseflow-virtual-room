@@ -6,6 +6,7 @@ the inputs or the reason it was rejected. Nothing here touches MQTT.
 """
 
 import json
+import queue
 import threading
 
 # For each kind of command: the payload keys it accepts.
@@ -22,6 +23,8 @@ PAYLOAD_KEYS = {
     "fault/dial": {"enabled"},
     "fault/stuck": {"a", "b"},
 }
+# Most output changes sent to the launcher in one message.
+CHANGES_PER_REPLY = 100
 # Commands whose topic ends without a port or book number.
 NO_TARGET = {"dial", "fault/network", "fault/dial"}
 
@@ -66,9 +69,12 @@ def apply_command(inputs, kind, target, text):
         inputs.set_port(number, **levels)
 
 
-def serve(inputs, commands, replies):
-    """Answer commands until the launcher closes the pipe."""
-    lock = threading.Lock()  # the dial reports from its own thread
+def serve(inputs, commands, replies, watched=None):
+    """Answer commands until the launcher closes the pipe.
+
+    ``watched`` is (outputs, queue of their changes), also sent to the launcher.
+    """
+    lock = threading.Lock()  # the dial and outputs report from their own threads
 
     def reply(message=None):
         """Send a message, or without one the current view."""
@@ -78,6 +84,8 @@ def serve(inputs, commands, replies):
 
     inputs.faults.on_change = lambda: _report(reply)
     reply()  # so the launcher knows the starting inputs
+    if watched:
+        threading.Thread(target=_run_outputs, args=(*watched, reply), daemon=True).start()
     if inputs.dial is not None:
         threading.Thread(target=_run_dial, args=(inputs.dial, reply), daemon=True).start()
     for line in commands:
@@ -95,6 +103,28 @@ def _report(reply):
         reply()
     except (OSError, ValueError):  # the launcher has gone, closing the pipe
         pass
+
+
+def _run_outputs(outputs, changes, reply):
+    # First the starting outputs, with nothing fired.
+    fired = []
+    try:
+        while True:
+            reply({"fired": fired, "outputs": outputs.view()})
+            fired = _next_changes(changes)
+    except (OSError, ValueError):  # the launcher has gone, closing the pipe
+        pass
+
+
+def _next_changes(changes):
+    """Wait for a change, then take any others already waiting."""
+    found = [changes.get()]
+    while len(found) < CHANGES_PER_REPLY:
+        try:
+            found.append(changes.get_nowait())
+        except queue.Empty:
+            break
+    return found
 
 
 def _run_dial(dial, reply):

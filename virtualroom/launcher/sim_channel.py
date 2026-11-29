@@ -1,7 +1,8 @@
 """The launcher's side of the sim control channel (spec 9.3).
 
 Listens on morseflow-sim/..., passes each input command to its board, and
-publishes the boards' inputs, the launcher's status and any rejections.
+publishes the boards' inputs and outputs, the launcher's status and any
+rejections.
 """
 
 import json
@@ -36,6 +37,7 @@ class SimChannel:
         self.on_offline = lambda *command: None
         self.links = {}  # one per running board
         self._views = {}
+        self._outputs = {}
         self._status = {}
         self._stopping = False
         self._lock = threading.RLock()  # several threads reply and publish
@@ -62,6 +64,7 @@ class SimChannel:
             # Nothing will be running, so remove everything retained.
             if self.client.is_connected():
                 topics = [self._topic(board, "view/inputs") for board in self._views]
+                topics += [self._topic(b, "view/outputs") for b in self._outputs]
                 topics += [self._launcher_topic(s, r, "status") for s, r in self._rooms()]
                 for topic in topics:
                     cleared = self.client.publish(topic, b"", qos=1, retain=True)
@@ -88,11 +91,11 @@ class SimChannel:
             link = self.links.pop(board, None)
             if link:
                 link.close()
-            # Its simulated inputs have gone with it.
-            if self._views.pop(board, None) is not None:
-                self.client.publish(
-                    self._topic(board, "view/inputs"), b"", qos=1, retain=True
-                )
+            # Its simulated inputs and its outputs have gone with it.
+            for views, name in ((self._views, "inputs"), (self._outputs, "outputs")):
+                if views.pop(board, None) is not None:
+                    topic = self._topic(board, "view/" + name)
+                    self.client.publish(topic, b"", qos=1, retain=True)
 
     def status_changed(self, status):
         with self._lock:
@@ -168,16 +171,29 @@ class SimChannel:
         return None
 
     def on_reply(self, board, link, reply):
-        """A board's answer: its new view, or why it rejected a command."""
+        """From a board: its inputs, its outputs, or why it rejected a command."""
         with self._lock:
             # Ignore anything left over from a process that has been replaced.
             if self._stopping or self.links.get(board) is not link:
+                return
+            if "outputs" in reply:
+                self._on_outputs(board, reply["outputs"], reply["fired"])
                 return
             if "view" not in reply:
                 self.reject(*self.boards[board], reply["topic"], reply["error"])
                 return
             self._views[board] = reply["view"]
-            self._publish_view(board)
+            self._publish_view(self._views, board, "inputs")
+
+    def _on_outputs(self, board, outputs, fired):
+        # Changes are news, not state: any made while the broker is away are
+        # dropped rather than delivered late.
+        if self.client.is_connected():
+            for change in fired:
+                topic = self._topic(board, "view/fired")
+                self.client.publish(topic, json.dumps(change), qos=1)
+        self._outputs[board] = outputs
+        self._publish_view(self._outputs, board, "outputs")
 
     def reject(self, site, room, topic, reason):
         say("launcher", "rejected {}: {}".format(topic, reason))
@@ -197,13 +213,15 @@ class SimChannel:
         # The broker may have restarted and forgotten the retained messages.
         with self._lock:
             for board in self._views:
-                self._publish_view(board)
+                self._publish_view(self._views, board, "inputs")
+            for board in self._outputs:
+                self._publish_view(self._outputs, board, "outputs")
             self._publish_status()
 
-    def _publish_view(self, board):
+    def _publish_view(self, views, board, name):
         self.client.publish(
-            self._topic(board, "view/inputs"),
-            json.dumps(self._views[board]), qos=1, retain=True,
+            self._topic(board, "view/" + name),
+            json.dumps(views[board]), qos=1, retain=True,
         )
 
     def _publish_status(self):

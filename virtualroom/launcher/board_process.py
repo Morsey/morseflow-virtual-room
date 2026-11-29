@@ -7,6 +7,7 @@ import argparse
 import gc
 import importlib
 import os
+import queue
 import signal
 import sys
 import threading
@@ -69,10 +70,31 @@ def _check_setup(config, mqtt_client, socket_shim):
             raise RuntimeError("{} was loaded from {}".format(name, found))
 
 
-def listen_for_commands(inputs, read_fd, write_fd):
-    """Apply sim commands from the launcher while the firmware runs."""
+def watch_outputs():
+    """Collect what the firmware drives. Returns the outputs and their changes.
+
+    Call after prepare() and before app.main(), so nothing is missed.
+    """
+    import config
+    import machine
+    import neopixel
+    import pins
+    import sim_uart
+    from virtualroom.launcher.outputs import BoardOutputs
+
+    changes = queue.SimpleQueue()  # never makes the firmware wait
+    outputs = BoardOutputs(config, pins, changes.put)
+    machine.sim_watch_pins(outputs.pin_written)
+    neopixel.sim_watch_pixels(outputs.pixels_written)
+    sim_uart.sim_watch_audio(outputs.audio_sent)
+    return outputs, changes
+
+
+def listen_for_commands(inputs, read_fd, write_fd, watched):
+    """Apply sim commands and report outputs while the firmware runs."""
     pipes = os.fdopen(read_fd, "r"), os.fdopen(write_fd, "w")
-    threading.Thread(target=serve, args=(inputs, *pipes), daemon=True).start()
+    arguments = (inputs, *pipes, watched)
+    threading.Thread(target=serve, args=arguments, daemon=True).start()
 
 
 def main(argv=None):
@@ -87,7 +109,7 @@ def main(argv=None):
     try:
         app, inputs = prepare(args.board, args.firmware, args.port)
         if args.sim_fds:
-            listen_for_commands(inputs, *args.sim_fds)
+            listen_for_commands(inputs, *args.sim_fds, watch_outputs())
         app.main()
     except KeyboardInterrupt:
         print("[launcher] {} stopped".format(args.board))

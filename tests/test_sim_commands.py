@@ -1,11 +1,13 @@
 import io
 import json
+import queue
 import types
 
 import pytest
 
 import machine
 from machine import Pin
+from virtualroom.launcher import sim_commands
 from virtualroom.launcher.inputs import PORT_TYPES, BoardInputs
 from virtualroom.launcher.sim_commands import apply_command, serve
 
@@ -156,6 +158,37 @@ def test_serve_replies_to_each_command(inputs):
     assert second["view"]["switch"]["2"] is False
     assert third == {"error": "payload is not valid JSON", "topic": "t/rfid"}
     assert fourth["view"]["switch"]["2"] is True
+
+
+def test_serve_reports_outputs_then_each_change(inputs):
+    class Outputs:
+        def view(self):
+            return {"relay": {"value": True}}
+
+    class Enough(Exception):
+        pass
+
+    class Changes:
+        waiting = [{"n": 1}, {"n": 2}]
+
+        def get(self):
+            if not self.waiting:
+                raise Enough
+            return self.waiting.pop(0)
+
+        def get_nowait(self):
+            if not self.waiting:
+                raise queue.Empty
+            return self.waiting.pop(0)
+
+    sent = []
+    with pytest.raises(Enough):
+        sim_commands._run_outputs(Outputs(), Changes(), sent.append)
+    view = {"relay": {"value": True}}
+    assert sent == [
+        {"fired": [], "outputs": view},
+        {"fired": [{"n": 1}, {"n": 2}], "outputs": view},
+    ]
 
 
 @pytest.fixture
