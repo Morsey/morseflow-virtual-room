@@ -46,7 +46,7 @@ main {
   gap: 12px;
   align-items: start;
 }
-.board, #log-section {
+.board, #log-section, #firing-section {
   background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
 }
 #log-section { margin-top: 12px; }
@@ -123,3 +123,18 @@ summary.active { color: var(--warn); font-weight: 600; }
   border: 1px solid var(--line);
 }
 .number { display: inline-flex; gap: 3px; align-items: center; }
+#firing-section { margin-bottom: 12px; }
+.section-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.section-head h2 { flex: 1; }
+#firings {
+  list-style: none; margin: 8px 0 0; padding: 0; height: 14em; overflow: auto;
+  resize: vertical; font-variant-numeric: tabular-nums;
+}
+#firings li {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 2px 0;
+  border-top: 1px solid var(--line);
+}
+#firings time { color: var(--muted); }
+#firings strong { min-width: 10em; }
+#firings .output-value { justify-content: flex-start; }
+#firings small { color: var(--muted); }

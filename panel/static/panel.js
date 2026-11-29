@@ -404,6 +404,7 @@ function redraw() {
   else connection.textContent = "Connected";
   updaters.forEach((update) => update());
   outputsShown();
+  showFirings();
   const reload = document.getElementById("reload");
   reload.disabled = !launcherRunning();
   showLog();
@@ -414,6 +415,7 @@ async function build() {
   const data = await response.json();
   if (!response.ok) return showError(data.error);
   layouts = data.boards;
+  listFiringBoards();
   updaters = [];
   document.getElementById("boards").replaceChildren(...layouts.map(boardCard));
   redraw();
@@ -428,6 +430,7 @@ function listen() {
   };
   events.onerror = () => { // the browser reconnects by itself
     room = emptyRoom();
+    firingsStale(); // a restarted server counts its changes from the start
     redraw();
     document.getElementById("connection").textContent = "Panel server not responding";
   };
@@ -438,5 +441,12 @@ document.getElementById("reload").addEventListener("click", () => {
   const rooms = new Map(layouts.map((b) => [`${b.site}/${b.room}`, b]));
   rooms.forEach((board) => launcherCommand(board, { reload_configs: true }));
 });
+
+document.getElementById("firing-board").addEventListener("change", () => {
+  firingsStale();
+  showFirings();
+});
+document.getElementById("firing-clear").addEventListener("click",
+  () => post("/api/clear_firings", {}));
 
 build().then(listen);

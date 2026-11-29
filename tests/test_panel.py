@@ -84,6 +84,8 @@ def test_keeps_views_status_and_log(bridge):
         "outputs": {},
         "changes": {},
         "log": [{"message": "hello"}],
+        "firings": [],
+        "firings_version": 1,
     }
 
 
@@ -156,6 +158,14 @@ def test_outputs_are_forgotten(bridge, how):
         bridge._on_disconnect(bridge.client, None, None, 0, None)
     snapshot = bridge.snapshot()
     assert snapshot["outputs"] == {} and snapshot["changes"] == {}
+
+
+def test_the_firing_log_outlives_boards_and_the_broker(bridge):
+    message(bridge, "mb-001/view/fired", {"key": "relay", "value": True})
+    message(bridge, "mb-001/view/outputs", None)
+    bridge._on_disconnect(bridge.client, None, None, 0, None)
+    (entry,) = bridge.snapshot()["firings"]
+    assert (entry["board"], entry["key"]) == ("mb-001", "relay")
 
 
 # ---- what may be sent
@@ -243,7 +253,8 @@ def test_listens_only_on_this_machine(web):
     assert web.server.server_address[0] == "127.0.0.1"
 
 
-@pytest.mark.parametrize("path", ["/", "/panel.js", "/panel.css", "/outputs.js"])
+@pytest.mark.parametrize("path", ["/", "/panel.js", "/panel.css", "/outputs.js",
+                                  "/firings.js"])
 def test_pages_are_served(web, path):
     response, _ = web.request("GET", path)
     assert response.status == 200
@@ -296,6 +307,16 @@ def test_bad_requests(web, body):
     except OSError:  # an oversized body may be cut off
         return
     assert status == 400
+
+
+def test_clearing_the_firing_log(web):
+    message(web.panel.bridge, "mb-001/view/fired", {"key": "relay", "value": True})
+    updates = web.panel.bridge.listen()
+    updates.get_nowait()
+    response, _ = web.request("POST", "/api/clear_firings", "{}",
+                              {"Content-Type": "application/json"})
+    assert response.status == 200
+    assert updates.get_nowait()["firings"] == []
 
 
 def test_event_stream_sends_the_state(web):

@@ -12,6 +12,7 @@ from collections import deque
 
 import paho.mqtt.client as mqtt
 
+from panel.firing_log import FiringLog
 from virtualroom.launcher.guard import check_broker
 
 SIM_ROOT = "morseflow-sim"
@@ -35,6 +36,8 @@ class Bridge:
         # fired even when it is already off again.
         self._changes = {}
         self._change_count = 0
+        # Kept when boards stop or the broker is lost: it is history.
+        self._firings = FiringLog()
         self._log = deque(maxlen=LOG_LENGTH)
         self._listeners = set()
         self._lock = threading.RLock()
@@ -98,6 +101,8 @@ class Bridge:
                 "outputs": dict(self._outputs),
                 "changes": {b: dict(c) for b, c in self._changes.items()},
                 "log": list(self._log),
+                "firings": list(self._firings.entries),
+                "firings_version": self._firings.version,
             }
 
     def listen(self):
@@ -112,7 +117,13 @@ class Bridge:
         with self._lock:
             self._listeners.discard(updates)
 
+    def clear_firings(self):
+        with self._lock:
+            self._firings.clear()
+            self._tell_listeners()
+
     def _fired(self, board, change):
+        self._firings.add(board, change)
         self._change_count += 1
         latest = {"n": self._change_count}  # a new number each time
         if "ms" in change:
