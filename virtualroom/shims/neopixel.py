@@ -2,6 +2,13 @@
 
 # Colours last written to each data pin, keyed by pin id.
 _written = {}
+_watcher = None  # told each set of colours written
+
+
+def sim_watch_pixels(watcher):
+    """Simulator only: call ``watcher(pin_id, colours)`` on every write."""
+    global _watcher
+    _watcher = watcher
 
 
 class NeoPixel:
@@ -16,6 +23,8 @@ class NeoPixel:
     def write(self):
         # As on real LEDs, changes only show once they are written.
         _written[self.pin.id] = list(self._pixels)
+        if _watcher:
+            _watcher(self.pin.id, list(self._pixels))
 
 
 def sim_pixels(pin_id):
@@ -30,3 +39,4 @@ def sim_pixels(pin_id):
 def reset_pixels():
     """Simulator only: forget all written colours."""
     _written.clear()
+    sim_watch_pixels(None)
