@@ -102,3 +102,24 @@ details { margin-top: 12px; }
 summary { cursor: pointer; color: var(--muted); }
 summary.active { color: var(--warn); font-weight: 600; }
 #log { margin: 0; padding-left: 18px; max-height: 12em; overflow: auto; }
+.output { flex-wrap: nowrap; transition: background-color 0.4s; }
+.output .name { flex: 1; }
+.output > small { color: var(--muted); min-width: 8em; text-align: right; }
+.output-value {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end;
+}
+.lamp {
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 2px solid var(--line);
+}
+.output.on .lamp { background: var(--good); border-color: var(--good); }
+/* Just changed: lit at once, fading out afterwards. */
+.output.fired {
+  background: color-mix(in srgb, var(--warn) 30%, transparent); transition: none;
+}
+.output.fired .lamp { background: var(--warn); border-color: var(--warn); }
+.swatch {
+  display: inline-block; width: 14px; height: 14px; border-radius: 3px;
+  border: 1px solid var(--line);
+}
+.number { display: inline-flex; gap: 3px; align-items: center; }

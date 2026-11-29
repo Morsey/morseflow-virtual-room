@@ -30,6 +30,11 @@ class Bridge:
         self.connected = False
         self._views = {}  # board ID: its view/inputs
         self._status = {}  # (site, room): the boards in its _launcher/status
+        self._outputs = {}  # board ID: its view/outputs
+        # board ID: {output: its latest change}, so the page can show that it
+        # fired even when it is already off again.
+        self._changes = {}
+        self._change_count = 0
         self._log = deque(maxlen=LOG_LENGTH)
         self._listeners = set()
         self._lock = threading.RLock()
@@ -71,6 +76,12 @@ class Bridge:
                 self._log.append(data)
             elif parts[4:] == ["view", "inputs"]:
                 _put(self._views, name, data)
+            elif parts[4:] == ["view", "outputs"]:
+                _put(self._outputs, name, data)
+                if data is None:  # the board has stopped
+                    self._changes.pop(name, None)
+            elif parts[4:] == ["view", "fired"] and data:
+                self._fired(name, data)
             else:
                 return  # commands, including our own, are not state
             self._tell_listeners()
@@ -84,6 +95,8 @@ class Bridge:
                 "connected": self.connected,
                 "boards": boards,  # empty when no launcher is running
                 "views": dict(self._views),
+                "outputs": dict(self._outputs),
+                "changes": {b: dict(c) for b, c in self._changes.items()},
                 "log": list(self._log),
             }
 
@@ -98,6 +111,13 @@ class Bridge:
     def stop_listening(self, updates):
         with self._lock:
             self._listeners.discard(updates)
+
+    def _fired(self, board, change):
+        self._change_count += 1
+        latest = {"n": self._change_count}  # a new number each time
+        if "ms" in change:
+            latest["ms"] = change["ms"]
+        self._changes.setdefault(board, {})[change.get("key")] = latest
 
     def _tell_listeners(self):
         snapshot = self.snapshot()
@@ -118,6 +138,8 @@ class Bridge:
             # May be out of date; retained messages arrive again on reconnect.
             self._views.clear()
             self._status.clear()
+            self._outputs.clear()
+            self._changes.clear()
             self._tell_listeners()
 
 
