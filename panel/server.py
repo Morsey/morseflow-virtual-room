@@ -18,6 +18,7 @@ PAGES = {
     "/panel.css": ("panel.css", "text/css"),
     "/panel.js": ("panel.js", "text/javascript"),
     "/outputs.js": ("outputs.js", "text/javascript"),
+    "/firings.js": ("firings.js", "text/javascript"),
 }
 _NAME = r"[^/+#]+"
 # Every topic the page may publish to. Nothing under morseflow/ is allowed.
@@ -108,6 +109,8 @@ class _Handler(LocalHandler):
                 self.server.panel.send(body.get("topic"), body.get("payload"))
             elif self.path == "/api/malformed":
                 self.server.panel.malformed(body.get("board"))
+            elif self.path == "/api/clear_firings":
+                self.server.panel.bridge.clear_firings()
             else:
                 self.send_data(404, {"error": "not found"})
                 return

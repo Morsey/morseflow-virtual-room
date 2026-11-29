@@ -4,7 +4,7 @@ Last updated: 2026-11-29.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command`, `output-watch`, `output-channel` and `panel-outputs` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command`, `output-watch`, `output-channel`, `panel-outputs` and `panel-firing-log` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -44,18 +44,14 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   mosquitto_sub -h localhost -v -t 'morseflow-sim/prodigy/cmcm/+/view/fired'
   ```
 - Outputs on the control panel, step 3: each board card lists its outputs, with a lamp that is solid while one is on and a highlight for 2 s after any change, showing how long it was last on.
+- Firing log on the control panel, step 4: one log for the room, newest first, with a board filter and a Clear button. The panel server keeps the last 500 entries, so a page reload keeps them.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
 
-Showing fired outputs on the control panel, with a firing log, for testing Node-RED:
+Nothing. Showing fired outputs on the control panel, for testing Node-RED, is built (`output-watch`, `output-channel`, `panel-outputs`, `panel-firing-log`). It has not yet been used with Node-RED.
 
-1. `output-watch`: report and name output changes. Done.
-2. `output-channel`: carry them from each board to the launcher and publish them. Done.
-3. `panel-outputs`: output rows with indicators. Done.
-4. `panel-firing-log`: the firing log. Next.
-
-All 799 tests passed on the step 3 code. The output rows were checked by hand in a browser against temporary boards (mb-002, mb-004, mb-007). The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
+All 811 tests passed on the finished code. The output rows and firing log were checked by hand in a browser against temporary boards (mb-002, mb-004, mb-007). The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
 
 One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
@@ -153,4 +149,7 @@ Agreed for showing outputs (adds to spec 9.1 and 9.3):
 - Output ports with nothing configured are reported once something drives them.
 - A knocker LED's colour is given as red, green, blue, whatever the LED's wiring order.
 - Not reported: sound playback, and the `test_pins` toggling of a knocker's LED data line.
-- To come in the panel: indicators stay lit about 2 s; a log of the last 500 entries, lost when the panel restarts; repeated clock flashing collapsed into one line; deadbolts shown as high or low.
+- Panel indicators stay lit 2 s after a change. Deadbolts are shown as high or low.
+- The firing log is lost when the panel restarts, and misses anything fired while the panel is not running. It is kept when a board stops or the broker is lost.
+- In the log a pulse of up to 2 s is one line at its start time; anything held longer gets a second line when it turns off.
+- A clock change that returns to a picture shown in the same run (gaps of 2 s or less) is folded into one "repeating pattern" line with a count, showing the latest picture. This also folds a quick on, off, on from Node-RED.

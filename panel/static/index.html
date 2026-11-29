@@ -13,12 +13,21 @@
     <button id="reload" type="button">Reload board configs</button>
   </header>
   <p id="error" role="alert" hidden></p>
+  <section id="firing-section">
+    <div class="section-head">
+      <h2>Firing log</h2>
+      <label>Board <select id="firing-board"><option value="">All</option></select></label>
+      <button id="firing-clear" type="button">Clear</button>
+    </div>
+    <ul id="firings"></ul>
+  </section>
   <main id="boards"></main>
   <section id="log-section">
     <h2>Launcher log</h2>
     <ul id="log"></ul>
   </section>
   <script src="/outputs.js"></script>
+  <script src="/firings.js"></script>
   <script src="/panel.js"></script>
 </body>
 </html>
