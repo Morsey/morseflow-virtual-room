@@ -41,7 +41,13 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
 
 ## In progress
 
-Nothing.
+Branch `room-command`, not pushed or merged. It adds one command to run everything:
+
+```
+./room start | stop | status [boards] [monitor] [panel]
+```
+
+With no part named it acts on all three, which run in the background with logs in `run/room/`. `stop` ends only processes it started. The monitor starts on the virtual room. All 755 tests passed, and it was tried against the Mosquitto on this Mac.
 
 All 733 tests passed on the merged code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
 
@@ -129,3 +135,4 @@ Agreed while building the shims:
 - The drift check also lists firmware files and board configs whose contents changed ("check behaviour"), beyond spec 10's four checks.
 - `exclusions.yaml` adds to the spec's list the firmware files the virtual room never runs or replaces: `boot.py`, `main.py`, `ethernet.py`, `vl53l0x.py`, `board_config.py` and `board_configs/template.py`.
 - Uncovered imports are reported even after `--accept`. The check looks at names imported or used from the faked modules, not at new methods called on their objects.
+- `./room` starts the boards, monitor and control panel. `start` needs the local Mosquitto for the boards and panel, and refuses to start a copy of something already running by hand.
