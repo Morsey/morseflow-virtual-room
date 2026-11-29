@@ -674,3 +674,67 @@ def test_the_control_panel_drives_a_board(broker, messages, tmp_path):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
     assert "Traceback" not in (tmp_path / "processes.log").read_text()
+
+
+def test_fired_outputs_are_published(broker, tmp_path):
+    """A real command to a board, then what its hardware did (for Node-RED)."""
+    log = tmp_path / "sim.txt"
+    with log.open("w") as output:
+        subscriber = subprocess.Popen(
+            [SUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1", "-v", "-t", SIM + "/#"],
+            stdout=output,
+        )
+    with (tmp_path / "launcher.log").open("w") as output:
+        launcher = subprocess.Popen(
+            [sys.executable, "-m", "virtualroom.launcher", "mb_002", "mb_003",
+             "--port", str(broker)],
+            cwd=REPO, env=dict(os.environ), start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT,
+        )
+
+    def received(suffix):
+        found = []
+        for line in log.read_text().split("\n")[:-1]:
+            topic, _, payload = line.partition(" ")
+            if topic == "{}/{}".format(SIM, suffix):
+                empty = payload in ("", "(null)")
+                found.append(None if empty else json.loads(payload))
+        return found
+
+    def command(topic, payload):
+        subprocess.run(
+            [PUB, "-h", "127.0.0.1", "-p", str(broker), "-q", "1",
+             "-t", "morseflow/prodigy/cmcm/" + topic, "-m", payload],
+            check=True,
+        )
+
+    def fired(board, name):
+        changes = received(board + "/view/fired")
+        return [c for c in changes if c["name"] == name]
+
+    try:
+        for board in ("mb-002", "mb-003"):
+            wait_until(lambda: received(board + "/view/outputs"))
+        time.sleep(2)  # let both boards connect and subscribe
+
+        command("mb-002/cmd/demon_knocker/2", '{"knock": true}')
+        wait_until(lambda: len(fired("mb-002", "knocker 2")) == 2)
+        on, off = fired("mb-002", "knocker 2")
+        assert (on["value"], off["value"]) == (True, False)
+        assert 100 <= off["ms"] <= 300
+
+        command("mb-003/cmd/latch_lock/12", '{"open": true}')
+        wait_until(lambda: len(fired("mb-003", "lock 12")) == 2)
+        assert received("mb-003/view/outputs")[-1]["lock 12"]["value"] is False
+
+        launcher.send_signal(signal.SIGINT)
+        assert launcher.wait(timeout=10) == 0
+        for board in ("mb-002", "mb-003"):
+            wait_until(lambda: received(board + "/view/outputs")[-1] is None)
+    finally:
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        subscriber.kill()
+        subscriber.wait()
+    text = (tmp_path / "launcher.log").read_text()
+    assert "Traceback" not in text and "stopped unexpectedly" not in text

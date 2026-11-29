@@ -247,6 +247,38 @@ def test_a_changed_room_applies_when_the_board_restarts(channel):
     assert channel.boards["mb-001"] == ("prodigy", "attic")
 
 
+def test_fired_outputs_are_published_and_the_view_retained(channel):
+    changes = [{"name": "lock 1", "value": True}, {"name": "lock 1", "value": False}]
+    outputs = {"lock 1": {"value": False}}
+    channel.on_reply("mb-001", channel.link, {"fired": changes, "outputs": outputs})
+    sent = [(t, json.loads(p), q, r) for t, p, q, r in channel.client.published]
+    assert sent == [
+        (ROOT + "/mb-001/view/fired", changes[0], 1, False),
+        (ROOT + "/mb-001/view/fired", changes[1], 1, False),
+        (ROOT + "/mb-001/view/outputs", outputs, 1, True),
+    ]
+
+
+def test_changes_are_dropped_but_the_view_kept_without_a_broker(channel):
+    channel.client.connected = False
+    channel.on_reply("mb-001", channel.link, {"fired": [{"n": 1}], "outputs": {}})
+    assert [t for t, *_ in channel.client.published] == [ROOT + "/mb-001/view/outputs"]
+    channel.client.published.clear()
+    channel._on_connect(channel.client, None, None, 0, None)
+    assert [t for t, *_ in channel.client.published] == [ROOT + "/mb-001/view/outputs"]
+
+
+@pytest.mark.parametrize("end", ["board_stopped", "stop"])
+def test_the_output_view_is_cleared(channel, end):
+    channel.on_reply("mb-001", channel.link, {"fired": [], "outputs": {}})
+    channel.client.published.clear()
+    if end == "stop":
+        channel.stop()
+    else:
+        channel.board_stopped("mb-001")
+    assert (ROOT + "/mb-001/view/outputs", b"", 1, True) in channel.client.published
+
+
 # A stand-in board: answers one command, then ends.
 ECHO = """
 import json, os, sys

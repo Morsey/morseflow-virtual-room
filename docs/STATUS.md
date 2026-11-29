@@ -4,7 +4,7 @@ Last updated: 2026-11-29.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command` and `output-watch` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command`, `output-watch` and `output-channel` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -38,7 +38,11 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   If it reports drift, paste the report to Claude. Once support is added and tested, record the new firmware with `python -m drift --accept`. One test also fails while the firmware has drifted. The record is `drift/supported.json`, made from firmware `12f8244`. The check needs PyYAML (`requirements.txt`).
 - One command to run everything: `./room start | stop | status [boards] [monitor] [panel]`. With no part named it acts on all three, which run in the background with logs in `run/room/`. `stop` ends only processes it started; the monitor starts on the virtual room.
-- Output watching, step 1 of 4 below: the fake pins, NeoPixels and audio player report what the firmware drives, and `virtualroom/launcher/outputs.py` names each change after its prop, timing pulses. Nothing uses it yet while boards run.
+- Output watching, step 1 of 4 below: the fake pins, NeoPixels and audio player report what the firmware drives, and `virtualroom/launcher/outputs.py` names each change after its prop, timing pulses.
+- Output topics, step 2: running boards publish what they drive, on `morseflow-sim/prodigy/cmcm/<board>/view/outputs` and `.../view/fired`. To watch every firing:
+  ```
+  mosquitto_sub -h localhost -v -t 'morseflow-sim/prodigy/cmcm/+/view/fired'
+  ```
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
@@ -46,11 +50,11 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
 Showing fired outputs on the control panel, with a firing log, for testing Node-RED:
 
 1. `output-watch`: report and name output changes. Done.
-2. `output-channel`: carry them from each board to the launcher and publish them. Next.
-3. `panel-outputs`: output rows with indicators.
+2. `output-channel`: carry them from each board to the launcher and publish them. Done.
+3. `panel-outputs`: output rows with indicators. Next.
 4. `panel-firing-log`: the firing log.
 
-All 789 tests passed on the step 1 code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
+All 795 tests passed on the step 2 code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
 
 One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
@@ -141,7 +145,9 @@ Agreed while building the shims:
 Agreed for showing outputs (adds to spec 9.1 and 9.3):
 
 - The control panel will show outputs as well as inputs, and keep a firing log. The monitor is unchanged.
-- Two new sim topics per board (step 2): `view/outputs` (retained, current state) and `view/fired` (not retained, each change).
+- Two new sim topics per board: `view/outputs` (retained, current state) and `view/fired` (not retained, one message per change).
+- `view/outputs` is `{"lock 12": {"name": "lock 12", "kind": "lock", "port": 6, "value": false}, ...}`. A `view/fired` message has the same fields plus `key` (its name in the view), `at` (seconds since 1970) and, when something turns off, `ms` (how long it was on). Audio changes carry `command`.
+- Changes made while the launcher has no broker connection are dropped; the retained view is sent again on reconnecting.
 - Only what the fake hardware was driven to do is reported, not the commands received. Pulse lengths are measured on the Mac.
 - Output ports with nothing configured are reported once something drives them.
 - A knocker LED's colour is given as red, green, blue, whatever the LED's wiring order.
