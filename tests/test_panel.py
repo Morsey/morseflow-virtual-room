@@ -81,6 +81,8 @@ def test_keeps_views_status_and_log(bridge):
         "connected": True,
         "boards": {"mb-001": {"running": True}},
         "views": {"mb-001": {"rfid": {"3": "correct"}}},
+        "outputs": {},
+        "changes": {},
         "log": [{"message": "hello"}],
     }
 
@@ -130,6 +132,30 @@ def test_losing_the_broker_forgets_the_room(bridge):
     assert bridge.snapshot()["connected"] is False
     assert bridge.snapshot()["views"] == {}
     assert bridge.publish("t", "x") is False
+
+
+def test_keeps_outputs_and_the_latest_change_to_each(bridge):
+    message(bridge, "mb-001/view/outputs", {"relay": {"value": False}})
+    message(bridge, "mb-001/view/fired", {"key": "relay", "value": True})
+    first = bridge.snapshot()["changes"]["mb-001"]["relay"]
+    message(bridge, "mb-001/view/fired", {"key": "relay", "value": False, "ms": 12.5})
+    snapshot = bridge.snapshot()
+    assert snapshot["outputs"] == {"mb-001": {"relay": {"value": False}}}
+    latest = snapshot["changes"]["mb-001"]["relay"]
+    assert latest["ms"] == 12.5 and "ms" not in first
+    assert latest["n"] > first["n"]  # so the page can tell it is new
+
+
+@pytest.mark.parametrize("how", ["board stops", "broker lost"])
+def test_outputs_are_forgotten(bridge, how):
+    message(bridge, "mb-001/view/outputs", {})
+    message(bridge, "mb-001/view/fired", {"key": "relay"})
+    if how == "board stops":
+        message(bridge, "mb-001/view/outputs", None)
+    else:
+        bridge._on_disconnect(bridge.client, None, None, 0, None)
+    snapshot = bridge.snapshot()
+    assert snapshot["outputs"] == {} and snapshot["changes"] == {}
 
 
 # ---- what may be sent
@@ -217,7 +243,7 @@ def test_listens_only_on_this_machine(web):
     assert web.server.server_address[0] == "127.0.0.1"
 
 
-@pytest.mark.parametrize("path", ["/", "/panel.js", "/panel.css"])
+@pytest.mark.parametrize("path", ["/", "/panel.js", "/panel.css", "/outputs.js"])
 def test_pages_are_served(web, path):
     response, _ = web.request("GET", path)
     assert response.status == 200

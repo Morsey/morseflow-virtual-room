@@ -17,6 +17,7 @@ PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css"),
     "/panel.js": ("panel.js", "text/javascript"),
+    "/outputs.js": ("outputs.js", "text/javascript"),
 }
 _NAME = r"[^/+#]+"
 # Every topic the page may publish to. Nothing under morseflow/ is allowed.

@@ -4,7 +4,7 @@ Last updated: 2026-11-29.
 
 ## Done
 
-Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command`, `output-watch` and `output-channel` without one):
+Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtual-room/pull/1) to [5](https://github.com/Morsey/morseflow-virtual-room/pull/5), then `launcher-control`, `fault-injection`, `control-panel`, `room-monitor`, `monitor-commands`, `monitor-page`, `monitor-switch`, `drift-check`, `docs-tidy`, `room-command`, `output-watch`, `output-channel` and `panel-outputs` without one):
 
 - Design spec, `docs/virtual-room-device-spec.md` (draft v0.7), project instructions and `.gitignore`.
 - Hardware shims (spec 2): `machine` (`Pin`, `Timer`, `I2C`, `UART`, `idle`), the MicroPython tick functions, `neopixel`, `ethernet`, `vl53l0x` and MicroPython-style sockets.
@@ -43,6 +43,7 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   ```
   mosquitto_sub -h localhost -v -t 'morseflow-sim/prodigy/cmcm/+/view/fired'
   ```
+- Outputs on the control panel, step 3: each board card lists its outputs, with a lamp that is solid while one is on and a highlight for 2 s after any change, showing how long it was last on.
 - This status file and the rule in `CLAUDE.md` to keep it updated.
 
 ## In progress
@@ -51,10 +52,10 @@ Showing fired outputs on the control panel, with a firing log, for testing Node-
 
 1. `output-watch`: report and name output changes. Done.
 2. `output-channel`: carry them from each board to the launcher and publish them. Done.
-3. `panel-outputs`: output rows with indicators. Next.
-4. `panel-firing-log`: the firing log.
+3. `panel-outputs`: output rows with indicators. Done.
+4. `panel-firing-log`: the firing log. Next.
 
-All 795 tests passed on the step 2 code. The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
+All 799 tests passed on the step 3 code. The output rows were checked by hand in a browser against temporary boards (mb-002, mb-004, mb-007). The panel and monitor pages have no automated tests: they were checked by hand in a browser against a temporary local broker. The room switch was tried with both profiles pointed at this Mac, so it has not been switched to the real broker in testing here.
 
 One test, `test_boards_can_be_stopped_started_and_restarted`, failed once in a full run and could not be reproduced in 60 repeats; the cause is unknown.
 
@@ -124,7 +125,7 @@ Agreed while building the shims:
 - Board faults appear under `"faults"` in `view/inputs`; crash and power appear in `_launcher/status` as `"fault"`.
 - Restarting a board clears its faults.
 - The control panel is a small Python server and a plain web page, with no new libraries. It listens only on `127.0.0.1`, publishes only sim input, fault and launcher topics (plus a bad message to a board's `cmd/relay`), and refuses requests from other web pages.
-- The panel reads board layouts from the firmware configs itself. It shows no outputs or audio.
+- The panel reads board layouts from the firmware configs itself. It showed no outputs or audio (changed since: see below).
 - The room monitor is a web page, built view-only first and given commands later. The virtual speaker's "playing" indicator is on it.
 - It always lists boards that have props in the local firmware configs (not the empty stubs), plus any other board it hears from.
 - A saved "online" status shows as "waiting for heartbeat" until a live one arrives, then "stale" after 45 s.

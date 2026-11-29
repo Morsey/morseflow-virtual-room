@@ -6,10 +6,15 @@
 "use strict";
 
 const SIM = "morseflow-sim";
-let room = { connected: false, boards: {}, views: {}, log: [] };
+let room = emptyRoom();
 let layouts = [];
 let updaters = []; // functions that redraw each control from `room`
 let reloadsSeen = null;
+
+// What is known before, or without, the panel server.
+function emptyRoom() {
+  return { connected: false, boards: {}, views: {}, outputs: {}, changes: {}, log: [] };
+}
 
 // ---- building elements
 
@@ -385,6 +390,7 @@ function boardCard(board) {
     el("h2", { text: board.id }), badge(board));
   return el("article", { class: "board", id: board.id }, head,
     processControls(board),
+    outputSection(board),
     enabledWhen(() => awake(board), ...inputs, ...extras),
     faultSection(board));
 }
@@ -397,6 +403,7 @@ function redraw() {
   else if (!launcherRunning()) connection.textContent = "No launcher is running";
   else connection.textContent = "Connected";
   updaters.forEach((update) => update());
+  outputsShown();
   const reload = document.getElementById("reload");
   reload.disabled = !launcherRunning();
   showLog();
@@ -420,7 +427,7 @@ function listen() {
     redraw();
   };
   events.onerror = () => { // the browser reconnects by itself
-    room = { connected: false, boards: {}, views: {}, log: [] };
+    room = emptyRoom();
     redraw();
     document.getElementById("connection").textContent = "Panel server not responding";
   };
