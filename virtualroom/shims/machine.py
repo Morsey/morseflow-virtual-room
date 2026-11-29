@@ -16,6 +16,17 @@ VL53L0X_ADDRESS = 0x29  # ToF distance sensor
 # One entry per pin id. The state lives here, not on the Pin object, because on
 # real hardware two Pin(5) objects are the same physical pin.
 _pins = {}
+_watcher = None  # told each level an output pin is given
+
+
+def sim_watch_pins(watcher):
+    """Simulator only: call ``watcher(pin_id, level)`` on every output write.
+
+    Repeats of the same level are passed on too. None stops watching. It may be
+    called from a timer thread, so it must be quick.
+    """
+    global _watcher
+    _watcher = watcher
 
 
 class _PinState:
@@ -50,15 +61,25 @@ class Pin:
         # it cannot be checked from the firmware source.
         self._state.pull = pull
         if value is not None:
-            self.value(value)
+            self._store(value)
+        # Once, after both are set, so no in-between level is ever reported.
+        self._report()
 
     def value(self, level=None):
         """Read the pin, or with an argument set its output level."""
         if level is None:
             return self._read()
+        self._store(level)
+        self._report()
+        return None
+
+    def _store(self, level):
         # Stored even on an input, ready for when the pin becomes an output.
         self._state.output = 1 if level else 0
-        return None
+
+    def _report(self):
+        if _watcher and self._state.mode == Pin.OUT:
+            _watcher(self.id, self._state.output)
 
     def _read(self):
         state = self._state
@@ -95,6 +116,7 @@ class Pin:
 def reset_pins():
     """Simulator only: forget all pin state, so tests do not affect each other."""
     _pins.clear()
+    sim_watch_pins(None)
 
 
 def idle():

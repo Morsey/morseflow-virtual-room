@@ -10,10 +10,22 @@ _SET_VOLUME = 0x06
 _STOP = 0x16
 
 _audio = {}  # one _AudioState per UART id
+_watcher = None  # told each command understood
+_NAMES = {_PLAY_TRACK: "play_track", _SET_VOLUME: "volume", _STOP: "stop"}
+
+
+def sim_watch_audio(watcher):
+    """Simulator only: call ``watcher(uart_id, name, parameter)`` per command.
+
+    ``name`` is "play_track", "volume" or "stop".
+    """
+    global _watcher
+    _watcher = watcher
 
 
 class _AudioState:
-    def __init__(self):
+    def __init__(self, uart_id):
+        self.uart_id = uart_id
         self.frames = []  # everything written, including anything not understood
         self.volume = None  # unknown until the firmware sets it
         self.track = None  # requested track; None means nothing is "playing"
@@ -30,6 +42,8 @@ class _AudioState:
             self.volume = parameter
         elif command == _STOP:
             self.track = None
+        if _watcher and command in _NAMES:
+            _watcher(self.uart_id, _NAMES[command], parameter)
 
 
 def _is_dfplayer_frame(frame):
@@ -55,10 +69,11 @@ class UART:
 def sim_audio(uart_id=0):
     """Simulator only: what has been sent to the audio player on this UART."""
     if uart_id not in _audio:
-        _audio[uart_id] = _AudioState()
+        _audio[uart_id] = _AudioState(uart_id)
     return _audio[uart_id]
 
 
 def reset_uart():
     """Simulator only: forget all audio state."""
     _audio.clear()
+    sim_watch_audio(None)
