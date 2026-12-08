@@ -157,6 +157,47 @@ def test_other_pages_are_refused(web, headers):
     assert web.request("GET", "/api/log", headers).status == 403
 
 
+@pytest.fixture
+def open_web():
+    """A server open to the network. Only pages are asked for, no room."""
+    server = make_server(None, 0, network=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    def get(name, origin=None):
+        link = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        headers = {"Host": "{}:{}".format(name, port)}
+        if origin:
+            headers["Origin"] = "http://{}:{}".format(origin, port)
+        link.request("GET", "/", headers=headers)
+        return link.getresponse().status
+
+    yield types.SimpleNamespace(server=server, get=get)
+    server.shutdown()
+    server.server_close()
+
+
+OWN = socket.gethostname().split(".")[0]
+
+
+@pytest.mark.parametrize("name", ["localhost", OWN, OWN + ".local", "192.168.1.20"])
+def test_network_option_answers_to_this_machine(open_web, name):
+    assert open_web.server.server_address[0] == "0.0.0.0"
+    assert open_web.get(name) == 200
+    assert open_web.get(name, origin=name) == 200
+
+
+def test_network_option_still_refuses_other_sites(open_web):
+    assert open_web.get("evil.example") == 403
+    assert open_web.get("192.168.1.20", origin="evil.example") == 403
+
+
+def test_network_names_are_refused_without_the_option(web):
+    port = web.server.server_address[1]
+    host = {"Host": "{}.local:{}".format(OWN, port)}
+    assert web.request("GET", "/", host).status == 403
+
+
 def test_event_stream(web):
     first = web.request("GET", "/api/events").readline()
     data = json.loads(first[len(b"data: "):])
@@ -245,6 +286,7 @@ def test_only_the_real_room_is_given_the_login(monkeypatch):
 def test_defaults():
     args = parse_args([])
     assert (args.profile, args.port, args.web_port) == ("virtual", 1883, 8766)
+    assert args.network is False
 
 
 @pytest.mark.parametrize(
