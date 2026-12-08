@@ -146,13 +146,54 @@ function clockTile(board, n, port) {
   };
 }
 
+const SECTIONS = ["Top", "Middle", "Bottom"];
+
+// The strip's sections as blocks, top first. The board does not report pixel
+// colours, so an effect is shown by its name.
+function ledStatus(port) {
+  const blocks = el("div", { class: "sections" });
+  const on = new Set(port.numbers_on || []);
+  for (let n = 1; n <= port.step_count; n++) {
+    const lit = port.mode === "test_flash"
+      ? port.current_pixel === n : on.has(n);
+    blocks.append(el("span", { class: lit ? "lit" : "",
+      text: SECTIONS[n - 1] || String(n) }));
+  }
+  const words = { off: "off", numbers: "lit", test_flash: "cycling",
+    rainbow: "rainbow", pulse: "pulsing", test_rgb: "test image" };
+  const single = (port.pixels_on || []).length;
+  return [indicator(words[port.mode] || port.mode,
+    port.mode === "off" ? "off" : "on"), blocks,
+    ...(single ? [el("small", { text: `${single} single pixels set` })] : [])];
+}
+
+function ledTile(board, n, port) {
+  const picked = colour("LED colour", "#66380f"); // the firmware's warm white
+  const send = (values) => command(board, "leds", { port: n, ...values });
+  const sections = SECTIONS.slice(0, port.step_count).flatMap((label, i) => [
+    btn("show", `Light ${label.toLowerCase()}`, () => send(
+      { show: "on", numbers: [i + 1], color: picked.read() }), label),
+    btn("hide", `Put ${label.toLowerCase()} out`, () => send(
+      { show: "off", numbers: [i + 1] }), label)]);
+  return {
+    name: title(port.prop, "LED strip"),
+    status: ledStatus,
+    controls: () => [picked.node, ...sections,
+      btn("show", "Cycle the thirds", () => send({ show: "cycle" }), "Cycle"),
+      btn("show", "Rainbow", () => send({ show: "rainbow" }), "Rainbow"),
+      btn("show", "Pulse in the chosen colour", () => send(
+        { show: "pulse", color: picked.read() }), "Pulse"),
+      btn("off", "All off", () => send({ show: "all_off" }), "All off")],
+  };
+}
+
 function portTiles(board, state) {
   return Object.entries(state.ports || {}).flatMap(([key, port]) => {
     const n = Number(key);
     if (port.mode === "latch_locks") return []; // shown lock by lock
     let tiles = [];
     if ("pixel_count" in port && "numbers_on" in port) {
-      tiles = [clockTile(board, n, port)];
+      tiles = [port.segments ? ledTile(board, n, port) : clockTile(board, n, port)];
     } else if (PORT_TILES[port.mode]) {
       tiles = PORT_TILES[port.mode](board, n, port);
     }

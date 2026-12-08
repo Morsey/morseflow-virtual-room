@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-29.
+Last updated: 2026-12-08.
 
 ## Done
 
@@ -43,6 +43,11 @@ Merged into `main` (pull requests [1](https://github.com/Morsey/morseflow-virtua
   mosquitto_sub -h localhost -v -t 'morseflow-sim/prodigy/cmcm/+/view/fired'
   ```
 - This status file and the rule in `CLAUDE.md` to keep it updated.
+
+On branch `mb7-vampire-leds`, not yet committed or merged:
+
+- Firmware `baecd6c`: MB-007 latch lock 8 (port 6) and vampire LEDs (32 NeoPixels, port 7). The lock needed no change.
+- The control panel draws the LED strip, and the room monitor has a tile to light the thirds, cycle, rainbow, pulse and turn it off.
 
 ## In progress
 
@@ -150,3 +155,11 @@ Agreed for showing outputs (added to spec 9.1 and 9.3 in v0.8):
 - The firing log is lost when the panel restarts, and misses anything fired while the panel is not running. It is kept when a board stops or the broker is lost.
 - In the log a pulse of up to 2 s is one line at its start time; anything held longer gets a second line when it turns off.
 - A clock change that returns to a picture shown in the same run (gaps of 2 s or less) is folded into one "repeating pattern" line with a count, showing the latest picture. This also folds a quick on, off, on from Node-RED.
+
+Added for MB-007's vampire LEDs (2026-12-08):
+
+- A NeoPixel port whose config has `segments` is reported as a new output kind, `strip`, not `clock`. `value` maps each lit pixel (numbered from 1 in strip order) to its colour, with a `count` field giving the strip's length. This is beyond spec 9.3's list of kinds.
+- The control panel draws a strip as two sides: pixels 1 to 16 down the left, 17 to 32 up the right.
+- In the firing log, strip changes less than 0.25 s apart are folded into one "animation" line. "All off" always has its own line. Two commands sent within 0.25 s would also fold together.
+- The monitor's `leds` command sends only the thirds, cycle, rainbow, pulse and all off. Single pixels and the pulse rate are not offered. The monitor shows the mode and lit thirds, not pixel colours, which the board does not report.
+

@@ -12,6 +12,9 @@ LENGTH = 500
 PULSE_MS = 2000
 # Clock changes closer together than this can belong to one repeating pattern.
 REPEAT_GAP_S = 2
+# An LED strip effect (rainbow, pulse) redraws about 25 times a second. Changes
+# this close together are one animation, shown as one line.
+ANIMATION_GAP_S = 0.25
 
 
 class FiringLog:
@@ -25,6 +28,7 @@ class FiringLog:
         self.entries = deque(maxlen=LENGTH)  # lost on restart, by design
         self._turned_on = {}  # (board, output): its entry, while on
         self._clocks = {}  # (board, output): the pattern it is showing
+        self._strips = {}  # (board, output): its latest entry
         self.version += 1
 
     def add(self, board, change):
@@ -33,6 +37,9 @@ class FiringLog:
         self.version += 1
         if change.get("kind") == "clock":
             self._add_clock(output, entry)
+            return
+        if change.get("kind") == "strip":
+            self._add_strip(output, entry)
             return
         value = change.get("value")
         if value is False and self._end_pulse(output, change.get("ms")):
@@ -71,3 +78,22 @@ class FiringLog:
                 self.entries.remove(before)  # it moves to the newest place
             pattern["folded"] = entry
         self.entries.append(entry)
+
+    def _add_strip(self, output, entry):
+        """As a clock, except that a fast animation stays on one line."""
+        previous = self._strips.get(output)
+        # "All off" always gets its own line, so the end of an effect is seen.
+        fast = (
+            previous is not None
+            and entry.get("value")
+            and previous.get("value")
+            and entry.get("at", 0) - previous.get("at", 0) < ANIMATION_GAP_S
+            and previous in self.entries
+        )
+        self._strips[output] = entry
+        if fast:
+            entry["frames"] = previous.get("frames", 1) + 1
+            self.entries.remove(previous)  # it moves to the newest place
+            self.entries.append(entry)
+        else:
+            self._add_clock(output, entry)

@@ -18,10 +18,11 @@ function clockTime(seconds) {
 function whatHappened(entry) {
   const parts = entry.command // audio: what was asked for says most
     ? [el("span", { text: entry.command.replace("_", " ") })]
-    : valueParts(entry);
+    : valueParts(entry, true);
   const notes = [];
   if (entry.pulse_ms !== undefined) notes.push(`for ${entry.pulse_ms} ms`);
   else if (entry.ms !== undefined) notes.push(`(was on ${entry.ms} ms)`);
+  if (entry.frames) notes.push(`animation, ${entry.frames} changes`);
   if (entry.repeats) notes.push(`repeating pattern, ${entry.repeats} more changes`);
   return [...parts, ...notes.map((text) => el("small", { text }))];
 }

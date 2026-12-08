@@ -26,8 +26,36 @@ function swatch(colour) {
   return node;
 }
 
-// The elements that show one output's value.
-function valueParts({ kind, value }) {
+// An LED strip drawn as it hangs: pixels 1 to 16 down the left side, then 17 to
+// 32 back up the right. Each row of the grid is one height on the prop.
+function stripPicture(value, count) {
+  const half = Math.ceil(count / 2);
+  const grid = el("span", { class: "strip" });
+  for (let row = 0; row < half; row++) {
+    for (const number of [row + 1, count - row]) {
+      const colour = value[number];
+      const dot = el("i", { title: `pixel ${number}` });
+      if (colour) dot.style.backgroundColor = `rgb(${colour.join(",")})`;
+      grid.append(dot);
+    }
+  }
+  return grid;
+}
+
+// Pixel numbers as short ranges, such as "2-4, 29-31".
+function ranges(numbers) {
+  const runs = [];
+  for (const n of numbers.sort((a, b) => a - b)) {
+    const run = runs[runs.length - 1];
+    if (run && run[1] === n - 1) run[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(", ");
+}
+
+// The elements that show one output's value. `small` is for the firing log,
+// where a full strip picture would be too tall.
+function valueParts({ kind, value, count }, small = false) {
   if (kind === "led") {
     if (!value.some(Boolean)) return [el("span", { text: "off" })];
     return [swatch(value), el("span", { text: value.join(", ") })];
@@ -37,6 +65,16 @@ function valueParts({ kind, value }) {
     if (!lit.length) return [el("span", { text: "all off" })];
     return lit.map(([number, colour]) =>
       el("span", { class: "number" }, swatch(colour), number));
+  }
+  if (kind === "strip") {
+    const numbers = Object.keys(value).map(Number);
+    if (small && numbers.length) {
+      return [swatch(value[numbers[0]]),
+              el("span", { text: `pixels ${ranges(numbers)}` })];
+    }
+    const text = numbers.length ? `${numbers.length} lit` : "all off";
+    return small ? [el("span", { text })]
+      : [el("span", { text }), stripPicture(value, count)];
   }
   if (kind === "audio") {
     const { track, volume } = value;
@@ -51,7 +89,7 @@ function valueParts({ kind, value }) {
 // A lamp that is solid while the output is on.
 const isOn = ({ kind, value }) => {
   if (kind === "led") return value.some(Boolean);
-  if (kind === "clock") return Object.keys(value).length > 0;
+  if (kind === "clock" || kind === "strip") return Object.keys(value).length > 0;
   if (kind === "audio") return value.track !== null;
   return value === true;
 };

@@ -107,7 +107,24 @@ for port, settings in config.OUTPUT_PORTS.items():
     assert values(found, name) == [True], found
     fired += 1
 
-for port in config.NEOPIXEL_CHASE_PORTS:
+for port, settings in config.NEOPIXEL_CHASE_PORTS.items():
+    if settings.get("segments"):
+        # A strip: one section lights its own pixels, numbered from 1.
+        command = {"numbers_on": [1], "color": [1, 2, 3]}
+        found = fire(lambda: hardware.command_port(port, command, ticks_ms()))
+        lit = {str(index + 1): [1, 2, 3] for index in settings["segments"][0]}
+        assert found[-1]["value"] == lit, found
+        assert found[-1]["kind"] == "strip", found
+        assert found[-1]["count"] == settings["pixel_count"], found
+        # An effect keeps redrawing by itself.
+        start = {"rainbow": "start"}
+        found = fire(lambda: hardware.command_port(port, start, ticks_ms()), 300)
+        assert len(found) > 3, found
+        off = {"all_off": True}
+        found = fire(lambda: hardware.command_port(port, off, ticks_ms()), 100)
+        assert found[-1]["value"] == {}, found
+        fired += 1
+        continue
     command = {"numbers_on": [1, 12], "color": [1, 2, 3]}
     found = fire(lambda: hardware.command_port(port, command, ticks_ms()))
     assert found[-1]["value"] == {"1": [1, 2, 3], "12": [1, 2, 3]}, found
