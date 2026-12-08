@@ -1,14 +1,18 @@
 """The base for the small web servers behind the panel and the monitor.
 
-They listen only on this machine and refuse requests made by other web pages.
+They refuse requests made by other web pages. They listen only on this machine,
+except the monitor when started with --network.
 """
 
+import ipaddress
 import json
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-def make_local_server(handler, port):
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+def make_local_server(handler, port, network=False):
+    server = ThreadingHTTPServer(("0.0.0.0" if network else "127.0.0.1", port), handler)
+    server.network = network
     server.daemon_threads = True  # open event streams must not block exit
     return server
 
@@ -27,15 +31,32 @@ class LocalHandler(BaseHTTPRequestHandler):
         Without this, a web site open in the browser could reach this server.
         Replies with the refusal itself and returns False.
         """
-        port = self.server.server_address[1]
-        hosts = {"{}:{}".format(h, port) for h in ("127.0.0.1", "localhost")}
+        host = self.headers.get("Host") or ""
         origin = self.headers.get("Origin")
-        if self.headers.get("Host") in hosts and (
-            origin is None or origin in {"http://" + h for h in hosts}
-        ):
+        if self._is_own_address(host) and origin in (None, "http://" + host):
             return True
         self.send_data(403, {"error": "refused"})
         return False
+
+    def _is_own_address(self, host):
+        """Whether ``host`` (name:port) is a way of naming this server."""
+        name, _, port = host.rpartition(":")
+        if port != str(self.server.server_address[1]):
+            return False
+        if name in ("127.0.0.1", "localhost"):
+            return True
+        if not self.server.network:
+            return False
+        # This machine's own names, or a plain IP address. Any other name
+        # could be a web site pointing itself at this machine.
+        own = socket.gethostname().lower().split(".")[0]
+        if name.lower() in (own, own + ".local"):
+            return True
+        try:
+            ipaddress.IPv4Address(name)
+        except ValueError:
+            return False
+        return True
 
     def serve_page(self):
         """Serve the requested file, if it is one of the pages."""

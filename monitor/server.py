@@ -1,6 +1,6 @@
 """The monitor's web server: shows the room and passes on armed commands.
 
-Listens on this Mac only.
+Listens on this machine only, unless started with --network.
 """
 
 import json
@@ -26,8 +26,8 @@ POSTS = ("/api/arm", "/api/command", "/api/profile")
 REFRESH_S = 0.5  # how often an open page is updated
 
 
-def make_server(monitor, port):
-    server = make_local_server(_Handler, port)
+def make_server(monitor, port, network=False):
+    server = make_local_server(_Handler, port, network)
     server.monitor = monitor
     return server
 

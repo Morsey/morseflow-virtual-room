@@ -3,6 +3,7 @@
 import argparse
 import re
 import signal
+import socket
 import sys
 from pathlib import Path
 
@@ -28,6 +29,9 @@ def parse_args(argv):
                         help="broker port (default: %(default)s)")
     parser.add_argument("--web-port", type=int, default=WEB_PORT,
                         help="port for the web page (default: %(default)s)")
+    parser.add_argument("--network", action="store_true",
+                        help="let other devices on the network open the page; "
+                             "there is no password")
     parser.add_argument("--site", type=_topic_part, default="prodigy")
     parser.add_argument("--room", type=_topic_part, default="cmcm")
     parser.add_argument("--name", type=_topic_part,
@@ -76,7 +80,7 @@ def main(argv=None):
     commander = Commander(model, None, args.profile, args.site, args.room)
     monitor = Monitor(model, connect, commander, args.profile, notice)
     try:
-        server = make_server(monitor, args.web_port)
+        server = make_server(monitor, args.web_port, args.network)
     except OSError as exc:
         print("monitor: cannot start: {}".format(exc), file=sys.stderr)
         return 2
@@ -86,6 +90,9 @@ def main(argv=None):
         print(notice)
     print("Room monitor ({} room): http://127.0.0.1:{}".format(
         args.profile, args.web_port), flush=True)
+    if args.network:
+        print("Open to the network, with no password: http://{}.local:{}".format(
+            socket.gethostname().split(".")[0], args.web_port), flush=True)
     try:
         monitor.start()
         server.serve_forever()
