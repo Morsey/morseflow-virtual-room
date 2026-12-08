@@ -175,7 +175,12 @@ def _is_mode(mode):
 
 
 def _is_clock(port):
-    return "pixel_count" in port and "numbers_on" in port
+    return "pixel_count" in port and "numbers_on" in port and not port.get("segments")
+
+
+def _is_strip(port):
+    """A straight LED strip lit in numbered sections (MB-007's vampire LEDs)."""
+    return "pixel_count" in port and "numbers_on" in port and bool(port.get("segments"))
 
 
 def _knockers(state):
@@ -310,6 +315,34 @@ def _clock_off(state, values):
     return _done(values, "port/{}".format(number), {"all_off": True})
 
 
+def _leds(state, values):
+    number = _port(state, values, _is_strip)
+    show = _take(values, "show", _choice(
+        "on", "off", "cycle", "rainbow", "pulse", "all_off"))
+    colour = _take(values, "color", _colour, optional=True)
+    if show in ("on", "off"):
+        sections = state["ports"][str(number)].get("step_count", 1)
+        chosen = _take(values, "numbers", _sections(sections))
+        message = {"numbers_" + show: chosen}
+    elif show == "all_off":
+        message = {"all_off": True}
+    else:
+        message = {show: "start"}
+    # The firmware takes a colour only for lighting sections and for the pulse.
+    if colour is not None and show in ("on", "pulse"):
+        message["color"] = colour
+    return _done(values, "port/{}".format(number), message)
+
+
+def _sections(count):
+    def check(key, value):
+        if not isinstance(value, list) or not value:
+            raise Refused("{} must list some sections".format(key))
+        return [_whole(1, count)(key, number) for number in value]
+
+    return check
+
+
 def _audio(state, values):
     message = {}
     for key, name, check in (("volume", "volume", _whole(0, 30)),
@@ -393,7 +426,7 @@ BUILDERS = {
     "latch": _latch, "led": _led, "led_off": _led_off, "knock": _knock,
     "knocker_off": _knocker_off, "sequence": _sequence,
     "sequence_stop": _sequence_stop, "candle": _candle, "clock": _clock,
-    "clock_off": _clock_off, "audio": _audio, "output": _output,
+    "clock_off": _clock_off, "leds": _leds, "audio": _audio, "output": _output,
     "power": _power, "relay": _relay, "status": _status,
     "dial_reset": _dial_reset, "dial_config": _dial_config,
 }

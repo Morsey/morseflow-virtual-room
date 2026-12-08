@@ -84,3 +84,24 @@ def test_only_the_newest_are_kept_and_clear_empties_it():
     before = log.version
     log.clear()
     assert not log.entries and log.version > before
+
+
+def strip(shade, at):
+    value = {"1": [shade, 0, 0]} if shade else {}
+    return change(value, at, key="port 7", kind="strip", count=32)
+
+
+def test_an_animation_stays_on_one_line_and_its_end_is_shown():
+    log = FiringLog()
+    for step in range(100):  # 4 seconds of 40 ms frames
+        log.add("mb-007", strip(step % 200 + 1, at=step * 0.04))
+    log.add("mb-007", strip(0, at=4.0))
+    running, off = log.entries
+    assert running["frames"] == 100 and off["value"] == {}
+
+
+def test_separate_strip_commands_are_logged_separately():
+    log = FiringLog()
+    for shade, at in ((1, 0), (2, 5), (3, 10)):
+        log.add("mb-007", strip(shade, at))
+    assert len(log.entries) == 3

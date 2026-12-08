@@ -163,3 +163,14 @@ def test_clock_pixels_become_numbers(settings, pixel, number):
     colours[pixel] = (0, 0, 255)
     outputs.pixels_written(28, colours)
     assert changes[0]["value"] == {number: [0, 0, 255]}
+
+
+def test_a_strip_reports_pixel_numbers_and_its_length():
+    settings = {"prop": "vampire_leds", "pixel_count": 32, "segments": ((1,),)}
+    outputs, changes, _ = make(NEOPIXEL_CHASE_PORTS={7: settings})
+    colours = [(0, 0, 0)] * 32
+    colours[0] = colours[31] = (9, 0, 0)
+    outputs.pixels_written(27, colours)
+    assert (changes[0]["kind"], changes[0]["count"]) == ("strip", 32)
+    assert changes[0]["value"] == {"1": [9, 0, 0], "32": [9, 0, 0]}
+    assert outputs.view()["port 7"]["count"] == 32

@@ -83,6 +83,8 @@ class BoardOutputs:
         output["value"] = value
         output["listed"] = True  # even an unconfigured port, once it is used
         change = {k: output[k] for k in ("name", "kind", "port", "value")}
+        if "count" in output:
+            change["count"] = output["count"]  # a strip's length, for drawing it
         change.update(key=key, at=self.wall(), **extra)
         if value is True:
             self._on_since[key] = self.clock()
@@ -177,7 +179,13 @@ class BoardOutputs:
     def _add_clock(self, settings, port, pair):
         name = settings.get("prop") or "clock (port {})".format(port)
         key = "port {}".format(port)
-        self._add(key, "clock", name, port, value={})
+        # A port with "segments" is a straight strip (MB-007's vampire LEDs),
+        # not a clock face. Its pixels are numbered 1 upwards in strip order,
+        # which is what the clock numbering gives when there is no step_count.
+        kind = "strip" if settings.get("segments") else "clock"
+        self._add(key, kind, name, port, value={})
+        if kind == "strip":
+            self.outputs[key]["count"] = int(settings.get("pixel_count", 1))
         data = pair[0] if str(settings.get("signal", "b")).lower() == "a" else pair[1]
 
         def numbers(colours):

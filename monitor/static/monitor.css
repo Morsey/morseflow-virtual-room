@@ -142,3 +142,10 @@ details > .buttons { margin-top: 6px; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 td { border-top: 1px solid var(--line); padding: 2px 8px 2px 0; vertical-align: top; }
 td:last-child { overflow-wrap: anywhere; }
+
+/* An LED strip's sections, top first. */
+.sections { display: flex; flex-direction: column; gap: 3px; width: 110px; }
+.sections span {
+  border: 1px solid var(--line); border-radius: 4px; text-align: center; font-size: 11px;
+}
+.sections span.lit { background: var(--warn); color: #000; }

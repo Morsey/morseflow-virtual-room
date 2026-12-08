@@ -138,3 +138,7 @@ summary.active { color: var(--warn); font-weight: 600; }
 #firings strong { min-width: 10em; }
 #firings .output-value { justify-content: flex-start; }
 #firings small { color: var(--muted); }
+
+/* A two-sided LED strip: two dots per row, unlit ones outlined. */
+.strip { display: grid; grid-template-columns: 10px 10px; gap: 2px 14px; }
+.strip i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line); }
